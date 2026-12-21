@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Schichtplaner · Anmelden</title>
+<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#4BE9E9">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="login">
+  <div class="logincard">
+    <img class="logo" src="/logo.png" alt="">
+    <h1 id="lgTitle">Bergfels Staff</h1>
+    <p class="sub" id="lgSub">Melde dich mit den Zugangsdaten an, die du von der Personalabteilung bekommen hast.</p>
+
+    <form id="loginForm" novalidate>
+      <div class="fields">
+        <label>Benutzername<input type="text" name="username" id="lgUser" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
+        <label>Passwort<input type="password" name="password" autocomplete="current-password" required></label>
+      </div>
+      <p class="msg" id="lgMsg" aria-live="polite"></p>
+      <button class="btn primary" type="submit">Anmelden</button>
+      <p class="note foot">Passwort vergessen? Wende dich an die Personalabteilung.</p>
+    </form>
+
+    <form id="pwForm" novalidate hidden>
+      <div class="fields">
+        <label id="pwOldWrap">Bisheriges Passwort<input type="password" name="pwOld" autocomplete="current-password"></label>
+        <label>Neues Passwort (mindestens 8 Zeichen)<input type="password" name="pwNew" autocomplete="new-password"></label>
+        <label>Neues Passwort wiederholen<input type="password" name="pwRep" autocomplete="new-password"></label>
+      </div>
+      <p class="msg" id="pwMsg" aria-live="polite"></p>
+      <button class="btn primary" type="submit">Passwort speichern</button>
+      <p class="foot"><button class="linkbtn" type="button" id="pwCancel">Abmelden</button></p>
+    </form>
+  </div>
+</div>
+<script src="/common.js"></script>
+<script src="/login.js"></script>
+</body>
+</html>

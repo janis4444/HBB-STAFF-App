@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schichtübersicht</title>
+<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#4BE9E9">
+<link rel="stylesheet" href="/uebersicht.css">
+</head>
+<body>
+<div class="bar noprint">
+  <button id="print">Drucken / Als PDF sichern</button>
+  <button id="close">Schließen</button>
+</div>
+<main class="sheet">
+  <header>
+    <div>
+      <h1 id="title">Schichtübersicht</h1>
+      <p id="who"></p>
+    </div>
+    <p class="meta" id="meta"></p>
+  </header>
+  <section class="totals" id="totals"></section>
+  <section id="months"></section>
+  <section id="shifts"></section>
+  <p class="foot" id="foot"></p>
+</main>
+<script src="/common.js"></script>
+<script src="/uebersicht.js"></script>
+</body>
+</html>
