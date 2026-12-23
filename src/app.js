@@ -442,7 +442,7 @@ export async function handle(req, env, database) {
     } catch (e) {
       if (e instanceof HttpError) return json(res, { error: e.message }, e.status);
       console.error(e);
-      return json(res, { error: 'Auf dem Server ist ein Fehler passiert.' }, 500);
+      return json(res, { error: 'Auf dem Server ist ein Fehler passiert.', code: String(e.code || e.name || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) }, 500);
     } finally {
       await database.close?.();
     }
