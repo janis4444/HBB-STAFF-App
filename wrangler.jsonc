@@ -4,5 +4,7 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": true, "html_handling": "none" },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // Datenbankverbindung über Cloudflare Hyperdrive (die ID ist kein Passwort)
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "8261e3aea73e448faae8fe3d221330a0" }]
 }

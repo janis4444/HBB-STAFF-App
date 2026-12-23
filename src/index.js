@@ -4,10 +4,10 @@ import { handle } from './app.js';
 
 export default {
   async fetch(request, env) {
-    if (!env.DATABASE_URL && !env.HYPERDRIVE) return new Response('DATABASE_URL fehlt (siehe README).', { status: 500 });
+    if (!env.HYPERDRIVE) return new Response('Hyperdrive-Verbindung fehlt (siehe README).', { status: 500 });
     let sql;
     // Verbindung erst öffnen, wenn wirklich eine Abfrage kommt (statische Dateien brauchen keine)
-    const conn = () => sql ||= postgres(env.HYPERDRIVE?.connectionString || env.DATABASE_URL, { max: 1, prepare: false, fetch_types: false, ...(env.HYPERDRIVE ? {} : { ssl: 'require' }) });
+    const conn = () => sql ||= postgres(env.HYPERDRIVE.connectionString, { max: 1, prepare: false, fetch_types: false, connect_timeout: 10 });
     const wrap = c => async (text, params) => { const rows = await c.unsafe(text, params); return { rows, count: rows.count }; };
     const database = {
       exec: (text, params) => wrap(conn())(text, params),

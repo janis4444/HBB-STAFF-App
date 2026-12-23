@@ -4,14 +4,13 @@ Mitarbeiter-App, HR-Planer und Ticketsystem. Läuft komplett auf **Cloudflare Wo
 
 ## Einrichten
 1. **Supabase:** neues Projekt anlegen (Region Frankfurt), im SQL Editor `supabase/schema.sql` einmal ausführen.
-2. Unter **Connect → Transaction pooler** (Port 6543) die Verbindungs-URL kopieren und das Datenbank-Passwort einsetzen.
-3. **Cloudflare:** Workers & Pages → Create → Import a repository → dieses Repo. Deploy-Befehl: `npx wrangler deploy`.
-4. Beim Worker unter **Settings → Variables and Secrets** zwei *Secrets* anlegen:
-   - `DATABASE_URL`: die URL aus Schritt 2
-   - `INIT_HR_PASSWORD`: ein Startpasswort für den ersten HR-Zugang
-5. Seite öffnen, als `admin` mit dem Startpasswort anmelden, eigenes Passwort wählen. Danach kann `INIT_HR_PASSWORD` gelöscht werden.
+2. Unter **Connect → Direct connection** (Port 5432) die Verbindungs-URL kopieren und das Datenbank-Passwort einsetzen.
+3. **Cloudflare → Hyperdrive → Create → Connect to public database:** diese URL eintragen und **Caching ausschalten** (sonst sind Daten und Anmeldungen veraltet). Die Hyperdrive-ID in `wrangler.jsonc` eintragen.
+4. **Cloudflare:** Workers & Pages → Create → Import a repository → dieses Repo. Deploy-Befehl: `npx wrangler deploy`.
+5. Beim Worker unter **Settings → Variables and Secrets** das *Secret* `INIT_HR_PASSWORD` anlegen (Startpasswort für den ersten HR-Zugang).
+6. Seite öffnen, als `admin` mit dem Startpasswort anmelden, eigenes Passwort wählen. Danach kann `INIT_HR_PASSWORD` gelöscht werden.
 
-Niemals `DATABASE_URL` oder Passwörter ins Repo schreiben.
+Niemals die Datenbank-URL oder Passwörter ins Repo schreiben.
 
 ## Aufbau
 | Ordner | Inhalt |
