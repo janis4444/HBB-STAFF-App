@@ -3,7 +3,6 @@ import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { db, tx, ctx, query } from './db.js';
 import { ticketsApi, ticketBadge } from './tickets.js';
-import { diagnose } from './diag.js';
 
 const SESSION_MS = 14 * 24 * 3600e3;
 
@@ -443,7 +442,7 @@ export async function handle(req, env, database) {
     } catch (e) {
       if (e instanceof HttpError) return json(res, { error: e.message }, e.status);
       console.error(e);
-      return json(res, { error: 'Auf dem Server ist ein Fehler passiert.', code: String(e.code || e.name || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40), ...diagnose(env, e) }, 500);
+      return json(res, { error: 'Auf dem Server ist ein Fehler passiert.', code: String(e.code || e.name || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) }, 500);
     } finally {
       await database.close?.();
     }
