@@ -3,246 +3,30 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Meine Schichten</title>
+<title>Staff</title>
 <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
-<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<meta name="theme-color" content="#4BE9E9">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Staff">
+<meta name="theme-color" content="#F2F5F7">
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/app.css">
-<link rel="stylesheet" href="/tickets.css">
 </head>
 <body>
 <div class="app">
   <header class="topbar">
-    <div class="who" id="whoText"></div>
-    <div class="monthbar">
-      <button class="navbtn" id="prev" aria-label="Zurück">‹</button>
-      <h1 id="monthTitle"></h1>
-      <button class="navbtn" id="next" aria-label="Weiter">›</button>
+    <div class="tline" id="tline">
+      <button class="iconbtn back" id="back" aria-label="Zurück" hidden></button>
+      <h1 id="title"></h1>
+      <button class="iconbtn" id="bell" aria-label="Mitteilungen"></button>
     </div>
-    <div class="subtabs" id="subtabs" role="tablist" hidden></div>
+    <div class="seg" id="tabs" role="tablist" hidden></div>
   </header>
-
-  <div class="notices" id="notices"></div>
-
-  <!-- Monat -->
-  <main id="pageHome" class="home">
-    <button class="next" id="nextCard"></button>
-
-    <section class="meter" aria-live="polite">
-      <div class="earned num" id="earned"></div>
-      <div class="of num" id="of"></div>
-      <div class="track" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="bar"><div class="fill" id="fill"></div><div class="fill planned" id="fillPlan"></div></div>
-      <div class="left num" id="left"></div>
-      <div class="hint num" id="hint"></div>
-    </section>
-
-    <div class="stats">
-      <div class="stat"><b class="num" id="sCount">0</b><span id="sCountLbl">gearbeitet</span></div>
-      <div class="stat"><b class="num" id="sHours">0 h</b><span>bezahlte Zeit</span></div>
-      <div class="stat"><b class="num" id="sBonus">0 €</b><span>Zuschläge</span></div>
-    </div>
-
-    <section class="cal" aria-label="Kalender">
-      <div class="dow"><div>Mo</div><div>Di</div><div>Mi</div><div>Do</div><div>Fr</div><div>Sa</div><div>So</div></div>
-      <div class="grid" id="grid"></div>
-    </section>
-
-    <div class="listwrap">
-      <h2>Schichten in diesem Monat</h2>
-      <div class="list" id="list"></div>
-    </div>
-  </main>
-
-  <!-- Jahr -->
-  <main id="pageYear" class="narrow" hidden>
-    <section class="meter" aria-live="polite">
-      <div class="of">Jahr gesamt</div>
-      <div class="earned num" id="yTotal"></div>
-      <div class="hint num" id="yHint"></div>
-      <div class="hint num" id="yHint2"></div>
-    </section>
-    <div class="ycard" id="yList"></div>
-  </main>
-
-  <!-- Verfügbarkeit -->
-  <main id="pageAvail" class="narrow" hidden>
-    <p class="note">Gib für jeden Tag an, ob du arbeiten kannst. Die Personalabteilung sieht das direkt bei der Planung. Tippe eine gewählte Angabe noch einmal an, um sie zu löschen.</p>
-    <section class="group bulk">
-      <div class="ghead">Alle Tage ohne Angabe in diesem Monat</div>
-      <div class="actions">
-        <button class="smallbtn" data-bulk="full">Verfügbar</button>
-        <button class="smallbtn" data-bulk="none">Nicht verfügbar</button>
-      </div>
-    </section>
-    <div class="avlist" id="avList"></div>
-  </main>
-
-  <!-- Urlaub und Frei beantragen -->
-  <main id="pageLeave" class="narrow" hidden>
-    <form class="group" id="lvForm" novalidate>
-      <div class="ghead">Neuer Antrag</div>
-      <div class="fields">
-        <label class="full">Art<select id="lvType"><option value="vacation">Urlaub</option><option value="unpaid">Unbezahltes Frei</option></select></label>
-        <label>Von<input type="date" id="lvFrom"></label>
-        <label>Bis<input type="date" id="lvTo"></label>
-        <label class="full">Bemerkung (freiwillig)<input type="text" id="lvNote" maxlength="300" autocomplete="off" placeholder="z. B. Familienfeier"></label>
-      </div>
-      <p class="note" id="lvInfo"></p>
-      <p class="msg" id="lvMsg" aria-live="polite"></p>
-      <div class="fields"><button class="btn primary full" type="submit">Antrag stellen</button></div>
-    </form>
-    <h2>Meine Anträge</h2>
-    <div class="list" id="lvList"></div>
-  </main>
-
-  <!-- Schichttausch -->
-  <main id="pageSwap" class="narrow" hidden>
-    <p class="note">Melde dich für offene Schichten, gib eigene Schichten zum Tausch frei oder übernimm Schichten, die Kollegen abgeben möchten. Eine Übernahme wird erst gültig, wenn die Personalabteilung sie bestätigt.</p>
-    <h2>Offene Schichten</h2>
-    <div class="list" id="openList"></div>
-    <h2>Angebote von Kollegen</h2>
-    <div class="list" id="offerList"></div>
-    <h2>Meine nächsten Schichten</h2>
-    <div class="list" id="myList"></div>
-  </main>
-
-  <!-- Tickets -->
-  <main id="pageTickets" class="narrow" hidden>
-    <div id="tickets"></div>
-  </main>
-
-  <!-- Mitteilungen -->
-  <main id="pageInfo" class="narrow" hidden>
-    <p class="note">Mitteilungen der Personalabteilung. Angepinnte stehen immer oben. Neue erscheinen außerdem oben unter „Schichten“, bis du sie als gelesen markierst.</p>
-    <div class="list" id="infoList"></div>
-  </main>
-
-  <!-- Profil -->
-  <main id="pageProfile" class="narrow" hidden>
-    <form class="group" id="pdForm" novalidate>
-      <div class="ghead">Persönliche Daten</div>
-      <p class="note">Damit die Personalabteilung dich erreichen und deinen Lohn überweisen kann. Änderungen werden erst gültig, wenn die Personalabteilung sie bestätigt.</p>
-      <div class="reqbox" id="pdReq" hidden>
-        <b>Deine Änderung wartet auf Bestätigung.</b>
-        <span id="pdReqText"></span>
-        <button type="button" class="linkbtn" id="pdReqCancel">Antrag zurückziehen</button>
-      </div>
-      <div class="fields">
-        <label class="full">Straße und Hausnummer<input type="text" name="street" autocomplete="street-address" maxlength="100"></label>
-        <label>PLZ<input type="text" name="zip" inputmode="numeric" autocomplete="postal-code" maxlength="10"></label>
-        <label>Ort<input type="text" name="city" autocomplete="address-level2" maxlength="60"></label>
-        <label>Telefon<input type="tel" name="phone" autocomplete="tel" maxlength="40"></label>
-        <label>E-Mail<input type="email" name="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="120"></label>
-      </div>
-      <div class="ghead">Bankverbindung</div>
-      <div class="fields">
-        <label class="full">Kontoinhaber<input type="text" name="holder" autocomplete="name" maxlength="80"></label>
-        <label class="full">IBAN<input type="text" name="iban" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="42" placeholder="DE00 0000 0000 0000 0000 00"></label>
-        <label class="full">BIC (freiwillig)<input type="text" name="bic" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="14"></label>
-      </div>
-      <p class="msg" id="pdMsg" aria-live="polite"></p>
-      <div class="fields"><button class="btn primary full" type="submit">Änderung beantragen</button></div>
-    </form>
-
-    <section class="group">
-      <div class="ghead">Übersicht herunterladen</div>
-      <div class="fields">
-        <label>Zeitraum<select id="dlKind"><option value="month">Ein Monat</option><option value="year">Ganzes Jahr</option></select></label>
-        <label>Jahr<select id="dlYear"></select></label>
-        <label class="full" id="dlMonthWrap">Monat<select id="dlMonth"></select></label>
-      </div>
-      <p class="note">„Als PDF“ öffnet eine Druckansicht. Wähle dort „Als PDF sichern“, am iPhone oder iPad „Drucken“, dann „Teilen“ und „In Dateien sichern“. Die Excel-Datei enthält jede Schicht einzeln.</p>
-      <div class="fields">
-        <button class="btn" type="button" id="dlPdf">Als PDF</button>
-        <button class="btn" type="button" id="dlCsv">Als Excel (CSV)</button>
-      </div>
-    </section>
-
-    <section class="group">
-      <div class="ghead">Arbeitsvertrag</div>
-      <p class="note">Diese Angaben legt die Personalabteilung fest. Wenn etwas nicht stimmt, sprich sie bitte an.</p>
-      <dl class="kv" id="pfContract"></dl>
-    </section>
-    <section class="group">
-      <div class="ghead">Abteilungen</div>
-      <div class="tags" id="pfAreas"></div>
-    </section>
-    <p class="note" id="rulesNote"></p>
-
-    <form class="group" id="pwForm" novalidate>
-      <div class="ghead">Passwort ändern</div>
-      <div class="fields">
-        <label class="full">Bisheriges Passwort<input type="password" name="pwOld" autocomplete="current-password"></label>
-        <label>Neues Passwort<input type="password" name="pwNew" autocomplete="new-password"></label>
-        <label>Wiederholen<input type="password" name="pwRep" autocomplete="new-password"></label>
-      </div>
-      <p class="msg" id="pwMsg" aria-live="polite"></p>
-      <div class="fields"><button class="btn full" type="submit">Passwort ändern</button></div>
-    </form>
-
-    <section class="group">
-      <div class="fields"><button class="btn red full" id="logout">Abmelden</button></div>
-    </section>
-  </main>
-
-  <nav class="nav" aria-label="Hauptmenü">
-    <div class="nav-in">
-      <button class="navitem" data-page="home">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
-        Schichten
-      </button>
-      <button class="navitem" data-page="avail">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.3 2.6 2.6 5-5.4"/></svg>
-        Verfügbar
-      </button>
-      <button class="navitem" data-page="swap">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10.5a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5Z"/><path d="M14 3.5V8h4M9 12.5h6M9 16h4"/></svg>
-        Anträge<span class="badge" id="swapBadge" hidden></span>
-      </button>
-      <button class="navitem" data-page="tickets">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7a1.5 1.5 0 0 1 1.500-1.500h13A1.5 1.5 0 0 1 20 7v2.5a2.5 2.5 0 0 0 0 5V17a1.5 1.5 0 0 1-1.500 1.500h-13A1.5 1.5 0 0 1 4 17v-2.500a2.500 2.500 0 0 0 0-5Z"/><path d="M14 8v1.500M14 11.500v1M14 14.500V16"/></svg>
-        Tickets<span class="badge" id="tkBadge" hidden></span>
-      </button>
-      <button class="navitem" data-page="info">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15Z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg>
-        Infos<span class="badge" id="infoBadge" hidden></span>
-      </button>
-      <button class="navitem" data-page="profile">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.9-3.9 3.9-6 7.5-6s6.6 2.1 7.5 6"/></svg>
-        Profil
-      </button>
-    </div>
-  </nav>
+  <main id="view"></main>
+  <main id="ticketView" hidden><div id="tickets"></div></main>
 </div>
-
-<!-- Schicht ansehen -->
-<div class="scrim" id="scrim">
-  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dayTitle">
-    <h3 id="dayTitle"></h3>
-    <div id="dayBody"></div>
-    <div class="actions"><button class="btn" id="dayClose">Schließen</button></div>
-  </div>
-</div>
-
-<!-- Schicht zum Tausch freigeben -->
-<div class="scrim" id="scrimOffer">
-  <form class="sheet" id="offerForm" role="dialog" aria-modal="true" aria-labelledby="offTitle" novalidate>
-    <h3 id="offTitle">Zum Tausch freigeben</h3>
-    <p class="note" id="offInfo"></p>
-    <div class="fields">
-      <label class="full">Nachricht an die Kollegen (freiwillig)<input type="text" id="offNote" maxlength="200" autocomplete="off" placeholder="z. B. Arzttermin, tausche gern gegen Samstag"></label>
-    </div>
-    <p class="note">Bis die Personalabteilung eine Übernahme bestätigt, bleibt die Schicht deine. Du kannst die Freigabe jederzeit zurücknehmen.</p>
-    <div class="actions">
-      <button type="button" class="btn" id="offCancel">Abbrechen</button>
-      <button type="submit" class="btn primary">Freigeben</button>
-    </div>
-  </form>
-</div>
-
-<div class="scrim" id="scrimTicket"><div class="sheet" id="tkSheet" role="dialog" aria-modal="true"></div></div>
-
+<nav class="nav" aria-label="Hauptmenü"><div class="nav-in" id="nav"></div></nav>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script src="/common.js"></script>
 <script src="/tickets.js"></script>

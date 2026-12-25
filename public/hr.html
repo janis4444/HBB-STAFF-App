@@ -3,356 +3,166 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Schichtplaner · HR</title>
+<title>Staff · HR</title>
 <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
-<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<meta name="theme-color" content="#4BE9E9">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Staff">
+<meta name="theme-color" content="#F2F5F7">
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/hr.css">
-<link rel="stylesheet" href="/tickets.css">
 </head>
 <body class="hr">
 <header class="hrbar">
-  <div class="brand"><img src="/logo.png" alt="">Schichtplaner <span>HR</span></div>
-  <nav class="hrnav" aria-label="Bereiche">
-    <button data-page="roster">Dienstplan</button>
-    <button data-page="swap">Anfragen<span class="badge" id="swapBadge" hidden></span></button>
-    <button data-page="tickets">Tickets<span class="badge" id="tkBadge" hidden></span></button>
-    <button data-page="team">Mitarbeiter</button>
-    <button data-page="info">Mitteilungen</button>
-    <button data-page="settings">Einstellungen</button>
-  </nav>
-  <div class="me"><span id="meName"></span><button class="smallbtn" id="logout">Abmelden</button></div>
+  <div class="brand"><img src="/logo.png" alt=""><span id="brandName"></span></div>
+  <nav class="hrnav" id="hrnav" aria-label="Bereiche"></nav>
+  <button class="mebtn" id="meBtn" data-page="settings/account" aria-label="Mein Konto"><span class="avatar s" id="meAv"></span></button>
 </header>
 
 <main class="hrmain">
-  <nav class="subnav" id="hrSub" aria-label="Einstellungen" hidden>
-    <button data-page="settings">Standorte &amp; Abteilungen</button>
-    <button data-page="access">HR-Zugänge</button>
-    <button data-page="data">Daten &amp; Sicherung</button>
-  </nav>
-  <!-- Dienstplan -->
+  <div class="seg subtabs" id="hrSub" hidden></div>
+
+  <section id="pgOverview" hidden></section>
+
   <section id="pgRoster" hidden>
     <div class="toolbar">
       <div class="monthnav">
-        <button class="navbtn" id="prev" aria-label="Vorheriger Monat">‹</button>
+        <button class="iconbtn" id="prev" aria-label="Vorheriger Monat"></button>
         <h1 id="monthTitle"></h1>
-        <button class="navbtn" id="next" aria-label="Nächster Monat">›</button>
+        <button class="iconbtn" id="next" aria-label="Nächster Monat"></button>
         <button class="smallbtn" id="today">Heute</button>
       </div>
       <div class="tools">
-        <div class="segctl" role="group" aria-label="Ansicht">
-          <button type="button" data-mode="table">Tabelle</button>
-          <button type="button" data-mode="list">Liste</button>
-        </div>
-        <select id="locFilter" aria-label="Nach Standort filtern"></select>
-        <button class="btn" id="newOpen">+ Offene Schicht</button>
-        <button class="btn primary" id="newShift">+ Schicht eintragen</button>
+        <div class="seg" role="group" aria-label="Ansicht"><button type="button" data-mode="table">Tabelle</button><button type="button" data-mode="list">Liste</button></div>
+        <select id="locFilter" aria-label="Standort"></select>
+        <button class="btn" id="newOpen">Offene Schicht</button>
+        <button class="btn primary" id="newShift">Schicht eintragen</button>
       </div>
     </div>
     <div class="pubbar" id="pubBar" aria-live="polite"></div>
-    <div class="legend">
-      <span><i class="lg av-full"></i>verfügbar</span>
-      <span><i class="lg av-part"></i>teilweise verfügbar</span>
-      <span><i class="lg av-none"></i>nicht verfügbar</span>
-      <span><i class="lg conflict"></i>Schicht passt nicht zur Verfügbarkeit</span>
-      <span><i class="lg draft"></i>Entwurf, für Mitarbeiter noch unsichtbar</span>
-      <span>⇄ zum Tausch freigegeben</span>
-      <span><s>ABG</s> abgesagt, ohne Lohn</span>
-      <span><i class="lg open"></i>offene Schicht, noch ohne Mitarbeiter</span>
-      <span>* mit Wunsch/Notiz</span>
-    </div>
-    <div class="rosterwrap glass" id="rosterWrap"></div>
-    <p class="note pad">Klicke auf eine Schicht, um sie zu ändern, oder auf ein freies Feld, um eine neue einzutragen. Neue und geänderte Schichten sind Entwürfe: Mitarbeiter sehen sie erst, wenn du den Dienstplan freigibst. Die Verfügbarkeit tragen die Mitarbeiter selbst ein; beim Eintragen einer Schicht werden verfügbare Mitarbeiter zuerst vorgeschlagen.</p>
+    <div class="rosterwrap" id="rosterWrap"></div>
+    <details class="legend"><summary>Legende</summary><div>
+      <span><i class="lg av-full"></i>verfügbar</span><span><i class="lg av-part"></i>teilweise</span><span><i class="lg av-none"></i>nicht verfügbar</span>
+      <span><i class="lg conflict"></i>passt nicht zur Verfügbarkeit</span><span><i class="lg draft"></i>Entwurf</span><span><i class="lg open"></i>offene Schicht</span><span>⇄ im Tausch</span><span>* mit Notiz</span>
+    </div></details>
   </section>
 
-  <!-- Tickets -->
-  <section id="pgTickets" hidden>
-    <div class="toolbar"><h1>Tickets</h1></div>
-    <div id="tickets"></div>
+  <section id="pgTickets" class="mid" hidden><div id="tickets"></div></section>
+  <section id="pgLeave" class="mid" hidden><div id="lvPending"></div><div id="lvDone"></div></section>
+  <section id="pgSwaps" class="mid" hidden>
+    <h2>Tauschanfragen</h2><div id="swPending"></div>
+    <h2>Offene Schichten <button class="smallbtn" id="opAdd">Hinzufügen</button></h2><div id="opList"></div>
+    <div id="swOpen"></div><div id="swDone"></div>
+  </section>
+  <section id="pgChanges" class="mid" hidden><div id="pdRequests"></div></section>
+
+  <section id="pgTeam" class="mid" hidden>
+    <div class="toolbar"><input type="search" id="teamSearch" placeholder="Suchen" aria-label="Mitarbeiter suchen"><button class="btn primary" id="teamAdd">Mitarbeiter anlegen</button></div>
+    <div id="teamTable"></div>
+  </section>
+  <section id="pgInfo" class="mid" hidden>
+    <div class="toolbar"><span></span><button class="btn primary" id="nNew">Neue Mitteilung</button></div>
+    <div id="nList" class="stack"></div>
   </section>
 
-  <!-- Mitarbeiter -->
-  <section id="pgTeam" hidden>
-    <div class="toolbar">
-      <h1>Mitarbeiter</h1>
-      <button class="btn primary" id="teamAdd">+ Mitarbeiter anlegen</button>
-    </div>
-    <div class="panel" id="teamTable"></div>
-  </section>
-
-  <!-- Mitteilungen an Mitarbeiter -->
-  <section id="pgInfo" hidden>
-    <div class="toolbar"><h1>Mitteilungen</h1></div>
-    <p class="note pad">Mitteilungen erscheinen bei den Mitarbeitern als Banner oben auf der Seite, bis sie auf „Gelesen“ tippen. Unter „Infos“ können sie sie jederzeit nachlesen; angepinnte Mitteilungen stehen dort immer ganz oben.</p>
-    <div class="cols infocols">
-      <form class="group" id="nForm" novalidate>
-        <div class="ghead" id="nHead">Neue Mitteilung</div>
-        <div class="fields">
-          <label class="full">Titel<input type="text" id="nTitle" maxlength="120" autocomplete="off" placeholder="z. B. Betriebsversammlung am Freitag"></label>
-          <label class="full">Text (freiwillig)<textarea id="nBody" rows="4" maxlength="2000"></textarea></label>
-          <label>Wichtigkeit<select id="nLevel"><option value="info">Info (blau)</option><option value="important">Wichtig (rot)</option></select></label>
-          <label>Für<select id="nLoc"></select></label>
-          <label>Anzeigen ab (freiwillig)<input type="date" id="nStarts"></label>
-          <label>Anzeigen bis (freiwillig)<input type="date" id="nEnds"></label>
-          <label class="full check"><input type="checkbox" id="nPinned"> Anpinnen: steht bei den Mitarbeitern unter „Infos“ immer ganz oben</label>
-          <label class="full check" id="nResetWrap" hidden><input type="checkbox" id="nReset"> Allen erneut anzeigen, auch wer sie schon gelesen hat</label>
-        </div>
-        <p class="msg" id="nMsg" aria-live="polite"></p>
-        <div class="actions">
-          <button type="button" class="btn" id="nCancel" hidden>Abbrechen</button>
-          <button type="submit" class="btn primary" id="nSave">Veröffentlichen</button>
-        </div>
-      </form>
-      <div id="nList"></div>
-    </div>
-  </section>
-
-  <!-- Anfragen: Tausch und Datenänderungen -->
-  <section id="pgSwap" hidden>
-    <div class="toolbar"><h1>Anfragen</h1></div>
-    <div class="ghead">Urlaub &amp; unbezahltes Frei</div>
-    <p class="note pad">Beim Genehmigen werden eingetragene Schichten im Zeitraum automatisch zu Urlaub bzw. unbezahltem Frei, und die Tage gelten in der Planung als „nicht verfügbar“. Das gilt sofort, ohne extra Freigabe des Dienstplans.</p>
-    <div class="panel" id="lvPending"></div>
-    <div class="ghead" style="margin-top:22px">Tauschanfragen</div>
-    <p class="note pad">Ein Mitarbeiter hat eine Schicht freigegeben, ein Kollege möchte sie übernehmen. Erst mit deiner Bestätigung wechselt die Schicht. Lehnst du ab, bleibt die Schicht für andere freigegeben.</p>
-    <div class="panel" id="swPending"></div>
-    <div class="ghead ghrow" style="margin-top:22px">Offene Schichten <button class="smallbtn" id="opAdd">+ Offene Schicht anbieten</button></div>
-    <p class="note pad">Schichten ohne festen Mitarbeiter. Alle am passenden Standort, die in der Abteilung arbeiten, sehen sie und können sich melden. Du entscheidest, wer sie bekommt; dann wird sie sofort fest eingetragen.</p>
-    <div class="panel" id="opList"></div>
-    <div class="ghead" style="margin-top:22px">Änderungen persönlicher Daten</div>
-    <p class="note pad">Mitarbeiter können ihre Adresse, Kontaktdaten und Bankverbindung nur beantragen. Mit „Übernehmen“ werden die neuen Daten gespeichert.</p>
-    <div class="panel" id="pdRequests"></div>
-    <div class="ghead" style="margin-top:22px">Freigegeben, noch ohne Interessent</div>
-    <p class="note pad">Du kannst auch selbst Schichten zum Tausch anbieten: Im Dienstplan auf die Schicht klicken und „Zum Tausch anbieten“ wählen.</p>
-    <div class="panel" id="swOpen"></div>
-    <div class="ghead" style="margin-top:22px">Zuletzt getauscht</div>
-    <div class="panel" id="swDone"></div>
-    <div class="ghead" style="margin-top:22px">Zuletzt entschiedene Urlaubs- und Freianträge</div>
-    <div class="panel" id="lvDone"></div>
-  </section>
-
-  <!-- HR-Zugänge -->
-  <section id="pgAccess" hidden>
-    <div class="toolbar"><h1>HR-Zugänge</h1></div>
-    <p class="note pad">Alle HR-Zugänge können Mitarbeiter verwalten und Schichten eintragen.</p>
-    <div class="panel" id="hrTable"></div>
-    <div class="cols">
-      <form class="group" id="hrAddForm" novalidate>
-        <div class="ghead">Neuen HR-Zugang anlegen</div>
-        <div class="fields">
-          <label>Name<input type="text" name="name" autocomplete="off"></label>
-          <label>Benutzername<input type="text" name="username" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        </div>
-        <p class="msg" id="hrAddMsg" aria-live="polite"></p>
-        <div class="fields"><button class="btn full" type="submit">Zugang anlegen</button></div>
-      </form>
-      <form class="group" id="pwForm" novalidate>
-        <div class="ghead">Mein Passwort ändern</div>
-        <div class="fields">
-          <label class="full">Bisheriges Passwort<input type="password" name="pwOld" autocomplete="current-password"></label>
-          <label>Neues Passwort<input type="password" name="pwNew" autocomplete="new-password"></label>
-          <label>Wiederholen<input type="password" name="pwRep" autocomplete="new-password"></label>
-        </div>
-        <p class="msg" id="pwMsg" aria-live="polite"></p>
-        <div class="fields"><button class="btn full" type="submit">Passwort ändern</button></div>
-      </form>
-    </div>
-  </section>
-
-  <!-- Einstellungen -->
-  <section id="pgSettings" hidden>
-    <div class="toolbar">
-      <h1>Einstellungen</h1>
-      <button class="btn primary" id="setSave">Änderungen speichern</button>
-    </div>
-    <p class="note pad">Umbenennen wirkt sofort bei allen Mitarbeitern, Schichten und Mitteilungen. Wird ein Standort gelöscht, haben die betroffenen Mitarbeiter danach keinen Standort mehr. Wird eine Abteilung gelöscht, verschwindet sie bei allen Mitarbeitern; bestehende Schichten bleiben erhalten, zeigen aber keine Abteilung mehr.</p>
-    <div class="cols setcols">
-      <section class="group">
-        <div class="ghead">Standorte</div>
-        <div class="setlist" id="setLocs"></div>
-        <button type="button" class="smallbtn" id="setLocAdd">+ Standort hinzufügen</button>
-        <div style="height:14px"></div>
-      </section>
-      <section class="group">
-        <div class="ghead">Abteilungen</div>
-        <p class="note">Tippe auf das farbige Feld, um die Farbe im Dienstplan zu wechseln.</p>
-        <div class="setlist" id="setDeps"></div>
-        <button type="button" class="smallbtn" id="setDepAdd">+ Abteilung hinzufügen</button>
-        <div style="height:14px"></div>
-      </section>
-    </div>
-    <p class="msg pad" id="setMsg" aria-live="polite"></p>
-  </section>
-
-  <!-- Daten -->
-  <section id="pgData" hidden>
-    <div class="toolbar"><h1>Daten</h1></div>
-    <div class="cols">
-      <section class="group">
-        <div class="ghead">Sicherung herunterladen</div>
-        <p class="note">Lädt alle Mitarbeiter mit Einstellungen und Schichten als Datei herunter, ohne Passwörter. Mach das regelmäßig und bewahre die Datei gut auf, sie enthält Lohndaten.</p>
-        <div class="fields"><a class="btn full" href="/api/export">Sicherung herunterladen</a></div>
-      </section>
-      <section class="group">
-        <div class="ghead">Daten übernehmen</div>
-        <p class="note">Füge hier eine Sicherung dieser Seite ein oder den Text, den die alte Einzeldatei unter Einstellungen und „Sicherung anzeigen“ zeigt. Jeder Mitarbeiter bekommt dabei einen neuen Zugang mit Startpasswort.</p>
-        <div class="fields">
-          <label class="full">Sicherungstext<textarea id="impText" rows="5"></textarea></label>
-          <label class="full">oder Datei wählen<input type="file" id="impFile" accept=".json,application/json,text/plain"></label>
-        </div>
-        <p class="msg" id="impMsg" aria-live="polite"></p>
-        <div class="fields"><button class="btn full" id="impGo">Übernehmen</button></div>
-      </section>
-    </div>
-  </section>
+  <section id="pgSettings" hidden><div class="setwrap"><nav class="setmenu" id="setMenu" aria-label="Einstellungen"></nav><div class="setpanel" id="setPanel"></div></div></section>
 </main>
 
-<!-- Schicht eintragen / ändern -->
 <div class="scrim" id="scrimShift">
   <form class="sheet" id="shiftForm" role="dialog" aria-modal="true" aria-labelledby="shTitle" novalidate>
-    <h3 id="shTitle">Schicht eintragen</h3>
-    <div class="fields">
-      <label class="full">Datum (Tag, an dem die Schicht beginnt)<input type="date" id="sDate"></label>
-      <label class="full">Mitarbeiter<select id="sEmp"></select></label>
-      <div class="avinfo full" id="sAvail" hidden></div>
-      <label class="full">Art<select id="sAbs">
-        <option value="">Normale Schicht</option>
-        <option value="vacation">Urlaub (bezahlt)</option>
-        <option value="sickcert">Krank mit Attest (Lohnfortzahlung)</option>
-        <option value="sick">Krank ohne LFZ (unbezahlt)</option>
-        <option value="unpaid">Unbezahltes Frei</option>
-        <option value="unex">Unentschuldigtes Fehlen (unbezahlt)</option>
-        <option value="cancelled">Abgesagt (kein Lohn)</option>
-      </select></label>
-      <p class="note full" id="sAbsNote" style="padding:0" hidden>Trage die Zeit ein, die eigentlich geplant war. Daraus wird bei bezahlten Abwesenheiten der Lohn berechnet.</p>
-      <label class="full">Abteilung<select id="sArea"></select></label>
-      <label>Beginn<input type="time" id="sStart"></label>
-      <label>Ende<input type="time" id="sEnd"></label>
-      <label>Pause von<input type="time" id="sBrkStart"></label>
-      <label>Pause bis<input type="time" id="sBrkEnd"></label>
-      <p class="note full" style="padding:0">Keine Pause? Beide Felder leeren.</p>
-      <label class="full">Notiz für den Mitarbeiter (freiwillig)<input type="text" id="sNote" maxlength="300" autocomplete="off"></label>
+    <div class="shead"><h3 id="shTitle"></h3><button type="button" class="iconbtn fill" data-x aria-label="Schließen"></button></div>
+    <div class="sbody">
+      <div class="chips" id="sTpl"></div>
+      <div class="fields">
+        <label class="full">Mitarbeiter<select id="sEmp"></select></label>
+        <div class="avinfo full" id="sAvail" hidden></div>
+        <label>Datum<input type="date" id="sDate"></label>
+        <label>Abteilung<select id="sArea"></select></label>
+        <label>Beginn<input type="time" id="sStart"></label>
+        <label>Ende<input type="time" id="sEnd"></label>
+      </div>
+      <div class="group"><label class="row"><span class="rl">Pause</span><input type="checkbox" class="switch" id="sBrk"></label><div class="fields inrow" id="sBrkBox"><label>Von<input type="time" id="sBrkStart"></label><label>Bis<input type="time" id="sBrkEnd"></label></div></div>
+      <div class="fields">
+        <label class="full">Art<select id="sAbs"><option value="">Schicht</option><option value="vacation">Urlaub (bezahlt)</option><option value="sickcert">Krank (bezahlt)</option><option value="sick">Krank (unbezahlt)</option><option value="unpaid">Unbezahltes Frei</option><option value="unex">Unentschuldigt gefehlt (unbezahlt)</option><option value="cancelled">Abgesagt (unbezahlt)</option></select></label>
+        <label class="full">Notiz für den Mitarbeiter<input type="text" id="sNote" maxlength="300" autocomplete="off"></label>
+      </div>
+      <div class="sheetbox" id="sOfferBox" hidden></div>
+      <div class="preview" aria-live="polite"><b class="num" id="pvTotal"></b><span class="num" id="pvSub"></span><div class="warnline" id="pvWarn" hidden></div></div>
+      <div class="actions"><button type="button" class="smallbtn" id="sCancelShift">Absagen</button><button type="button" class="smallbtn danger" id="sDelete">Löschen</button></div>
     </div>
-    <div class="sheetbox" id="sOfferBox" hidden></div>
-    <div class="preview" aria-live="polite">
-      <div class="big num" id="pvTotal"></div>
-      <div class="sub num" id="pvSub"></div>
-      <div class="warnline" id="pvWarn" hidden></div>
-    </div>
-    <p class="msg" id="sMsg" aria-live="polite"></p>
-    <div class="actions">
-      <button type="button" class="btn danger" id="sDelete">Löschen</button>
-      <button type="button" class="btn" id="sCancelShift">Absagen</button>
-      <button type="button" class="btn" id="sCancel">Abbrechen</button>
-      <button type="submit" class="btn primary">Speichern</button>
-    </div>
+    <div class="sfoot"><p class="msg" id="sMsg" aria-live="polite"></p><button type="submit" class="btn primary">Speichern</button></div>
   </form>
 </div>
 
-<!-- Offene Schicht anbieten / bearbeiten -->
 <div class="scrim" id="scrimOpen">
   <form class="sheet" id="openForm" role="dialog" aria-modal="true" aria-labelledby="opTitle" novalidate>
-    <h3 id="opTitle">Offene Schicht anbieten</h3>
-    <div class="sheetbox" id="opReqs" hidden></div>
-    <div class="fields">
-      <label class="full">Datum<input type="date" id="oDate"></label>
-      <label>Standort<select id="oLoc"></select></label>
-      <label>Abteilung<select id="oArea"></select></label>
-      <label>Beginn<input type="time" id="oStart"></label>
-      <label>Ende<input type="time" id="oEnd"></label>
-      <label>Pause von<input type="time" id="oBrkStart"></label>
-      <label>Pause bis<input type="time" id="oBrkEnd"></label>
-      <p class="note full" style="padding:0">Keine Pause? Beide Felder leeren.</p>
-      <label class="full">Notiz (freiwillig, sehen alle Interessenten)<input type="text" id="oNote" maxlength="300" autocomplete="off" placeholder="z. B. Aushilfe für Veranstaltung"></label>
+    <div class="shead"><h3 id="opTitle"></h3><button type="button" class="iconbtn fill" data-x aria-label="Schließen"></button></div>
+    <div class="sbody">
+      <div class="sheetbox" id="opReqs" hidden></div>
+      <div class="chips" id="oTpl"></div>
+      <div class="fields">
+        <label class="full">Datum<input type="date" id="oDate"></label>
+        <label>Standort<select id="oLoc"></select></label>
+        <label>Abteilung<select id="oArea"></select></label>
+        <label>Beginn<input type="time" id="oStart"></label>
+        <label>Ende<input type="time" id="oEnd"></label>
+      </div>
+      <div class="group"><label class="row"><span class="rl">Pause</span><input type="checkbox" class="switch" id="oBrk"></label><div class="fields inrow" id="oBrkBox"><label>Von<input type="time" id="oBrkStart"></label><label>Bis<input type="time" id="oBrkEnd"></label></div></div>
+      <label>Notiz<input type="text" id="oNote" maxlength="300" autocomplete="off"></label>
+      <button type="button" class="smallbtn danger" style="align-self:flex-start" id="oDelete">Löschen</button>
     </div>
-    <p class="msg" id="oMsg" aria-live="polite"></p>
-    <div class="actions">
-      <button type="button" class="btn danger" id="oDelete">Löschen</button>
-      <button type="button" class="btn" id="oCancel">Abbrechen</button>
-      <button type="submit" class="btn primary" id="oSave">Anbieten</button>
-    </div>
+    <div class="sfoot"><p class="msg" id="oMsg" aria-live="polite"></p><button type="submit" class="btn primary" id="oSave">Anbieten</button></div>
   </form>
 </div>
 
-<!-- Mitarbeiter anlegen / bearbeiten -->
 <div class="scrim" id="scrimEmp">
   <form class="sheet" id="empForm" role="dialog" aria-modal="true" aria-labelledby="eTitle" novalidate>
-    <h3 id="eTitle">Mitarbeiter anlegen</h3>
-    <div class="fields">
-      <label>Name<input type="text" id="eName" autocomplete="off"></label>
-      <label>Benutzername<input type="text" id="eUser" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-      <label>Beschäftigung
-        <select id="eKind"><option value="minijob">Minijob</option><option value="teilzeit">Teilzeit</option></select>
-      </label>
-      <label>Standort<select id="eLoc"></select></label>
-      <label>Stundenlohn (€)<input type="number" step="0.01" min="0" id="eWage"></label>
-      <label>Zuschlag (%)<input type="number" step="1" min="0" id="ePct"></label>
-      <label>Zuschlag ab<input type="time" id="eFrom"></label>
-      <label>Zuschlag bis<input type="time" id="eTo"></label>
-      <label class="full" id="eLimitWrap">Monatsgrenze (€)<input type="number" step="1" min="0" id="eLimit"></label>
-      <label>Standard-Beginn<input type="time" id="eDefStart"></label>
-      <label>Standard-Ende<input type="time" id="eDefEnd"></label>
-      <label>Standard-Pause von<input type="time" id="eBrkStart"></label>
-      <label>Standard-Pause bis<input type="time" id="eBrkEnd"></label>
-    </div>
-    <div class="ghead">Abteilungen</div>
-    <p class="note">In welchen Abteilungen kann die Person eingesetzt werden? Abteilungen legst du unter „Einstellungen“ an.</p>
-    <div class="deptpick" id="eAreas"></div>
-    <div class="access" id="ePersonal">
-      <div class="ghead">Persönliche Daten</div>
-      <div class="reqbox" id="ePdReq" hidden>
-        <b>Der Mitarbeiter hat eine Änderung beantragt:</b>
-        <dl class="kv" id="ePdDiff"></dl>
-        <div class="actions">
-          <button type="button" class="smallbtn" id="ePdReject">Ablehnen</button>
-          <button type="button" class="smallbtn primary" id="ePdApprove">Übernehmen</button>
-        </div>
-      </div>
+    <div class="shead"><h3 id="eTitle"></h3><button type="button" class="iconbtn fill" data-x aria-label="Schließen"></button></div>
+    <div class="sbody">
+      <div class="reqbox" id="ePdReq" hidden><b>Beantragte Änderung</b><dl class="kv" id="ePdDiff"></dl><div class="actions"><button type="button" class="smallbtn" id="ePdReject">Ablehnen</button><button type="button" class="smallbtn primary" id="ePdApprove">Übernehmen</button></div></div>
       <div class="fields">
-        <label class="full">Straße und Hausnummer<input type="text" id="pStreet" maxlength="100" autocomplete="off"></label>
-        <label>PLZ<input type="text" id="pZip" maxlength="10" autocomplete="off"></label>
-        <label>Ort<input type="text" id="pCity" maxlength="60" autocomplete="off"></label>
-        <label>Telefon<input type="tel" id="pPhone" maxlength="40" autocomplete="off"></label>
-        <label>E-Mail<input type="email" id="pEmail" maxlength="120" autocomplete="off"></label>
-        <label class="full">Kontoinhaber<input type="text" id="pHolder" maxlength="80" autocomplete="off"></label>
-        <label>IBAN<input type="text" id="pIban" maxlength="42" autocomplete="off" spellcheck="false"></label>
-        <label>BIC<input type="text" id="pBic" maxlength="14" autocomplete="off" spellcheck="false"></label>
+        <label>Name<input type="text" id="eName" autocomplete="off"></label>
+        <label>Benutzername<input type="text" id="eUser" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <label>Beschäftigung<select id="eKind"><option value="minijob">Minijob</option><option value="teilzeit">Teilzeit</option></select></label>
+        <label>Standort<select id="eLoc"></select></label>
       </div>
+      <div><div class="lbl">Abteilungen</div><div class="chips" id="eAreas"></div></div>
+      <details class="fold" id="fWage"><summary>Lohn</summary><div class="fields">
+        <label>Stundenlohn (€)<input type="number" step="0.01" min="0" id="eWage"></label>
+        <label id="eLimitWrap">Monatsgrenze (€)<input type="number" step="1" min="0" id="eLimit"></label>
+        <label class="full">Zuschlag (%)<input type="number" step="1" min="0" id="ePct"></label>
+        <label>Zuschlag ab<input type="time" id="eFrom"></label>
+        <label>Zuschlag bis<input type="time" id="eTo"></label>
+      </div></details>
+      <details class="fold"><summary>Übliche Arbeitszeit</summary><div class="fields">
+        <label>Beginn<input type="time" id="eDefStart"></label><label>Ende<input type="time" id="eDefEnd"></label>
+        <label>Pause von<input type="time" id="eBrkStart"></label><label>Pause bis<input type="time" id="eBrkEnd"></label>
+      </div></details>
+      <details class="fold"><summary>Kontakt &amp; Bank</summary><div class="fields">
+        <label class="full">Straße und Hausnummer<input type="text" id="pStreet" maxlength="100" autocomplete="off"></label>
+        <label>PLZ<input type="text" id="pZip" maxlength="10" autocomplete="off"></label><label>Ort<input type="text" id="pCity" maxlength="60" autocomplete="off"></label>
+        <label>Telefon<input type="tel" id="pPhone" maxlength="40" autocomplete="off"></label><label>E-Mail<input type="email" id="pEmail" maxlength="120" autocomplete="off"></label>
+        <label class="full">Kontoinhaber<input type="text" id="pHolder" maxlength="80" autocomplete="off"></label>
+        <label class="full">IBAN<input type="text" id="pIban" maxlength="42" autocomplete="off" spellcheck="false"></label><label class="full">BIC<input type="text" id="pBic" maxlength="14" autocomplete="off" spellcheck="false"></label>
+      </div></details>
+      <div class="actions" id="eAccess"><button type="button" class="smallbtn" id="eReset">Passwort zurücksetzen</button><button type="button" class="smallbtn danger" id="eDelete">Mitarbeiter löschen</button></div>
     </div>
-    <div class="access" id="eAccess">
-      <div class="ghead">Zugang</div>
-      <p class="note" id="eStatus"></p>
-      <button type="button" class="smallbtn" id="eReset">Neues Startpasswort erzeugen</button>
-    </div>
-    <p class="msg" id="eMsg" aria-live="polite" style="padding-top:12px"></p>
-    <div class="actions">
-      <button type="button" class="btn danger" id="eDelete">Löschen</button>
-      <button type="button" class="btn" id="eCancel">Abbrechen</button>
-      <button type="submit" class="btn primary">Speichern</button>
-    </div>
+    <div class="sfoot"><p class="msg" id="eMsg" aria-live="polite"></p><button type="submit" class="btn primary">Speichern</button></div>
   </form>
 </div>
 
-<!-- Zugangsdaten anzeigen -->
-<div class="scrim" id="scrimCred">
-  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="crTitle">
-    <h3 id="crTitle">Zugangsdaten</h3>
-    <p class="note">Gib diese Daten an die Person weiter. Das Startpasswort wird nur jetzt angezeigt. Bei der ersten Anmeldung muss ein eigenes Passwort gewählt werden.</p>
-    <pre class="creds num" id="crText"></pre>
-    <div class="actions">
-      <button class="btn" id="crCopy">Kopieren</button>
-      <button class="btn primary" id="crDone">Fertig</button>
-    </div>
-  </div>
-</div>
-
-<div class="scrim" id="scrimTicket"><div class="sheet" id="tkSheet" role="dialog" aria-modal="true"></div></div>
+<div class="scrim" id="scrimCred"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="crTitle">
+  <div class="shead"><h3 id="crTitle">Zugangsdaten</h3></div>
+  <div class="sbody"><p class="note">Das Startpasswort wird nur jetzt angezeigt.</p><pre class="creds num" id="crText"></pre></div>
+  <div class="sfoot"><button class="btn" id="crCopy">Kopieren</button><button class="btn primary" id="crDone">Fertig</button></div>
+</div></div>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script src="/common.js"></script>
 <script src="/tickets.js"></script>
 <script src="/hr.js"></script>
+<script src="/hr-settings.js"></script>
 </body>
 </html>

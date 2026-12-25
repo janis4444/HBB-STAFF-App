@@ -1,688 +1,447 @@
-/* Mitarbeiter-Ansicht: eigene Schichten, Verfügbarkeit, Schichttausch und persönliche Daten */
-let me = null;
-let page = 'home';
+/* Mitarbeiter-App: Start, Schichten, Anfragen, Profil */
+let me = null, page = '';
 let view = new Date(); view.setDate(1);
 let yearSel = view.getFullYear();
-let cache = {};          // Jahr -> Schichten
-let upcoming = [];       // eigene Schichten der nächsten 60 Tage
-let offers = [];         // Tausch-Angebote anderer
-let openShifts = [];     // offene Schichten ohne Mitarbeiter
-let avCache = {};        // 'JJJJ-MM' -> { Datum: Angabe }
-let notices = [];        // Mitteilungen der Personalabteilung
+let cache = {}, avCache = {};         // Jahr -> Schichten, 'JJJJ-MM' -> { Datum: Angabe }
+let upcoming = [], offers = [], openShifts = [], notices = [], myLeave = [], team = [], lists = [], ticketN = 0;
 const expanded = new Set();
-const PAGES = ['home', 'year', 'avail', 'leave', 'swap', 'tickets', 'info', 'profile'];
-// Untere Leiste: Schichten (Monat/Jahr), Verfügbar, Anträge (Tausch/Urlaub & Frei), Infos, Profil
-const GROUP = { home: 'home', year: 'home', swap: 'swap', leave: 'swap' };
-const SUBS = { home: [['home', 'Monat'], ['year', 'Jahr']], swap: [['swap', 'Schichttausch'], ['leave', 'Urlaub & Frei']] };
-let myLeave = [];
 
 const S = () => me.profile.settings;
+const F = k => me.config.features[k];
 const isMini = () => me.profile.kind === 'minijob';
 const areaOf = id => me.profile.areas.find(a => a.id === id);
 const byTime = (a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start);
 const ym = () => `${view.getFullYear()}-${pad(view.getMonth() + 1)}`;
+const today = () => isoDate(new Date());
+const plusDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return isoDate(d); };
+const endOf = s => { const d = new Date(`${s.date}T${s.end}`); if (s.end <= s.start) d.setDate(d.getDate() + 1); return d; };
+const time = s => `${s.start} – ${s.end}`;
+const dayName = d => d === today() ? 'Heute' : d === plusDays(1) ? 'Morgen' : longDate(d);
+const areaTag = o => o.areaName ? tag({ name: o.areaName, c: o.areaColor }) : '';
 
-function toast(t) {
-  const el = $('toast');
-  el.textContent = t; el.hidden = false;
-  clearTimeout(toast.h); toast.h = setTimeout(() => { el.hidden = true; }, 4000);
-}
+/* ===== Seiten: Haupttab, Unterseiten und Rücksprung ===== */
+const P = {
+  start: { nav: 'start' }, cal: { nav: 'shifts', title: 'Schichten' }, avail: { nav: 'shifts', title: 'Schichten' }, swap: { nav: 'shifts', title: 'Schichten' },
+  tickets: { nav: 'requests', title: 'Anfragen' }, leave: { nav: 'requests', title: 'Anfragen' }, profile: { nav: 'profile', title: 'Profil' },
+  info: { nav: 'start', title: 'Mitteilungen', back: 'start' }, earn: { nav: 'start', title: 'Verdienst', back: 'start' }, year: { nav: 'start', title: 'Verdienst', back: 'start' },
+  personal: { nav: 'profile', title: 'Persönliche Daten', back: 'profile', form: true }, bank: { nav: 'profile', title: 'Bankverbindung', back: 'profile', form: true },
+  contract: { nav: 'profile', title: 'Arbeitsvertrag', back: 'profile' }, export: { nav: 'profile', title: 'Übersicht herunterladen', back: 'profile', form: true },
+  sync: { nav: 'profile', title: 'Kalender-Abo', back: 'profile' }, contacts: { nav: 'profile', title: 'Kontakte', back: 'profile' },
+  security: { nav: 'profile', title: 'Passwort & Sicherheit', back: 'profile', form: true }
+};
+const allowed = n => P[n] && !((n === 'avail' && !F('availability')) || (n === 'swap' && !F('swap') && !F('open')) || (n === 'tickets' && !F('tickets'))
+  || (n === 'leave' && !F('leave') && !F('sick') && !myLeave.length) || (['earn', 'year', 'export'].includes(n) && !F('earnings')) || (n === 'sync' && !F('calendar')) || (n === 'contacts' && !me.config.contacts.length));
+const TABS = {
+  shifts: [['cal', 'Kalender'], ['avail', 'Verfügbar'], ['swap', 'Tauschen']],
+  requests: [['tickets', 'Tickets'], ['leave', 'Urlaub & Krank']],
+  earn: [['earn', 'Monat'], ['year', 'Jahr']]
+};
+const leaveTab = () => F('leave') && F('sick') ? 'Urlaub & Krank' : F('sick') ? 'Krankmeldung' : 'Urlaub & Frei';
+let from = '';                         // Seite, von der aus eine Unterseite geöffnet wurde
+const go = n => {
+  if (P[n]?.back && P[page] && !P[page].back) from = page;
+  if (location.hash.slice(1) === n) show(n); else location.hash = n;
+};
+window.addEventListener('hashchange', () => show(location.hash.slice(1)));
 
-/* Zweimal tippen zum Bestätigen */
-function armed(btn, label) {
-  if (btn.classList.contains('armed')) return true;
-  btn.dataset.label = btn.textContent;
-  btn.textContent = label;
-  btn.classList.add('armed');
-  setTimeout(() => { if (btn.isConnected && btn.classList.contains('armed')) { btn.textContent = btn.dataset.label; btn.classList.remove('armed'); } }, 4000);
-  return false;
+function show(n) {
+  if (!allowed(n)) n = 'start';
+  page = n;
+  window.scrollTo(0, 0);
+  if (n === 'tickets') Tickets.load();
+  render();
+  loadPage();
 }
+/* Daten für den gewählten Monat bzw. das Jahr nachladen */
+const loadPage = guard(async () => {
+  const y = page === 'year' ? yearSel : view.getFullYear(), at = page;
+  const need = !cache[y] || (page === 'avail' && !avCache[ym()]);
+  if (!need) return;
+  await Promise.all([ensureYear(y), page === 'avail' ? ensureAvail() : null]);
+  if (at === page) render();
+});
 
 /* ===== Laden ===== */
-async function ensureYear(y) {
-  if (!cache[y]) cache[y] = await api('GET', `/api/me/shifts?from=${y}-01-01&to=${y}-12-31`);
-}
+async function ensureYear(y) { if (!cache[y]) cache[y] = await api('GET', `/api/me/shifts?from=${y}-01-01&to=${y}-12-31`); }
 async function ensureAvail(force) {
   const k = ym();
   if (avCache[k] && !force) return;
-  const y = view.getFullYear(), m = view.getMonth();
-  const list = await api('GET', `/api/me/availability?from=${key(y, m, 1)}&to=${key(y, m, new Date(y, m + 1, 0).getDate())}`);
+  const list = await api('GET', `/api/me/availability?from=${k}-01&to=${k}-31`);
   avCache[k] = Object.fromEntries(list.map(a => [a.date, a]));
 }
-async function loadUpcoming() {
-  const t = new Date(), end = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 60);
-  [upcoming, offers, openShifts] = await Promise.all([
-    api('GET', `/api/me/shifts?from=${isoDate(t)}&to=${isoDate(end)}`),
-    api('GET', '/api/me/offers'),
-    api('GET', '/api/me/open-shifts')
-  ]);
-}
-
 async function refresh() {
   me = await api('GET', '/api/me');
   if (me.role !== 'emp' || me.mustChange) { location.href = '/'; return; }
-  const fresh = {};
-  const years = [...new Set([view.getFullYear(), yearSel])];
-  const lists = await Promise.all(years.map(y => api('GET', `/api/me/shifts?from=${y}-01-01&to=${y}-12-31`)));
-  years.forEach((y, i) => { fresh[y] = lists[i]; });
-  cache = fresh;
+  Theme.accent(me.config.accent); document.title = me.config.name;
+  const y = view.getFullYear(), yn = new Date().getFullYear(), years = [...new Set([y, yn, yearSel])];
+  const opt = (f, u) => F(f) ? api('GET', u) : [];
+  const [up, of, op, no, lv, tm, cl, ...ys] = await Promise.all([
+    api('GET', `/api/me/shifts?from=${plusDays(-1)}&to=${plusDays(60)}`), opt('swap', '/api/me/offers'), opt('open', '/api/me/open-shifts'),
+    api('GET', '/api/me/notices'), api('GET', '/api/me/leave'), opt('team', `/api/me/team?from=${plusDays(-1)}&to=${plusDays(45)}`), opt('checklists', '/api/me/checklists'),
+    ...years.map(v => api('GET', `/api/me/shifts?from=${v}-01-01&to=${v}-12-31`))
+  ]);
+  upcoming = up.filter(s => endOf(s) > new Date()).sort(byTime); offers = of; openShifts = op; notices = no; myLeave = lv; team = tm; lists = cl;
+  cache = Object.fromEntries(years.map((v, i) => [v, ys[i]]));
   avCache = {};
-  await Promise.all([loadUpcoming(), ensureAvail(), loadNotices(), loadLeave()]);
-  render();
+  if (page === 'avail') await ensureAvail();
+  if (F('tickets')) Tickets.badge();
 }
-async function loadNotices() { notices = await api('GET', '/api/me/notices'); }
-async function loadLeave() { myLeave = await api('GET', '/api/me/leave'); }
+Tickets.onBadge = n => { ticketN = n; renderNav(); renderTabs(); };
 
-/* ===== Mitteilungen: Banner unter „Schichten“, alle unter „Infos“ ===== */
-const noticeBody = n => n.body ? `<p>${esc(n.body).replace(/\n/g, '<br>')}</p>` : '';
-function renderNotices() {
-  const open = notices.filter(n => !n.read);
-  $('infoBadge').hidden = !open.length; $('infoBadge').textContent = open.length;
-  $('notices').innerHTML = GROUP[page] !== 'home' ? '' : open.map(n => `<section class="notice ${n.level}" role="${n.level === 'important' ? 'alert' : 'status'}">
-      <div class="nhead"><b>${n.level === 'important' ? '⚠︎ ' : 'ℹ︎ '}${esc(n.title)}</b><button class="nclose" data-read="${n.id}" aria-label="Gelesen, ausblenden">✕</button></div>
-      ${noticeBody(n)}
-      <button class="linkbtn" data-read="${n.id}">Gelesen</button>
-    </section>`).join('');
-  // Angepinnte immer ganz oben, danach ungelesene, dann die neuesten
-  const all = notices.slice().sort((a, b) => (b.pinned - a.pinned) || (a.read - b.read) || b.id - a.id);
-  $('infoList').innerHTML = all.length ? all.map(n => `<article class="infocard ${n.level}${n.read ? ' read' : ''}${n.pinned ? ' pinned' : ''}">
-      <div class="nhead"><b>${n.pinned ? '📌 ' : ''}${esc(n.title)}</b>${n.read ? '' : '<span class="pill new">Neu</span>'}</div>
-      ${noticeBody(n)}
-      <div class="nfoot"><small>${esc(n.createdBy)}${n.ends ? ` · gilt bis ${deDate(n.ends)}` : ''}</small>${n.read ? '' : `<button class="linkbtn" data-read="${n.id}">Als gelesen markieren</button>`}</div>
-    </article>`).join('') : '<div class="none">Gerade gibt es keine Mitteilungen.</div>';
-}
-async function markRead(id) {
-  const n = notices.find(x => x.id === Number(id));
-  if (n) n.read = true;
-  renderNotices();
-  try { await api('POST', `/api/me/notices/${id}/read`); } catch (err) { /* nächstes Mal erneut */ }
-}
-['notices', 'infoList'].forEach(id => $(id).addEventListener('click', e => {
-  const b = e.target.closest('[data-read]');
-  if (b) markRead(b.dataset.read);
-}));
-
-/* ===== Urlaub und unbezahltes Frei beantragen ===== */
-const LEAVE_NAME = { vacation: 'Urlaub', unpaid: 'Unbezahltes Frei' };
-const LEAVE_STATE = { pending: ['Wartet auf HR', 'wait'], approved: ['Genehmigt', 'ok'], rejected: ['Abgelehnt', 'no'], cancelled: ['Zurückgezogen', 'off'] };
-const rangeText = (a, b) => a === b ? deDate(a) : `${deDate(a)} bis ${deDate(b)}`;
-function renderLeave() {
-  $('lvList').innerHTML = myLeave.length ? myLeave.map(l => {
-    const [t, c] = LEAVE_STATE[l.status] || ['', ''];
-    return `<div class="swapcard leavecard ${l.status}">
-      <div class="l">
-        <b>${LEAVE_NAME[l.type]} <span class="pill ${c}">${t}</span></b>
-        <span class="num">${rangeText(l.from, l.to)} · ${plural(l.days, 'Tag', 'Tage')}</span>
-        ${l.note ? `<span>„${esc(l.note)}“</span>` : ''}
-        ${l.hrNote ? `<span><b>Antwort:</b> ${esc(l.hrNote)}</span>` : ''}
-      </div>
-      ${l.status === 'pending' ? `<button class="btn" data-lvcancel="${l.id}">Zurückziehen</button>` : ''}
-    </div>`;
-  }).join('') : '<div class="none">Du hast noch keine Anträge gestellt.</div>';
-  lvInfo();
-}
-function lvInfo() {
-  const f = $('lvFrom').value, t = $('lvTo').value || f;
-  if (!f || t < f) { $('lvInfo').textContent = 'Wähle den ersten und letzten Tag. Für einen einzelnen Tag beide gleich setzen.'; return; }
-  const days = Math.round((new Date(t + 'T00:00') - new Date(f + 'T00:00')) / 864e5) + 1;
-  const hit = upcoming.filter(s => s.date >= f && s.date <= t && !s.absence).length;
-  $('lvInfo').textContent = `${plural(days, 'Tag', 'Tage')}${hit ? `, an ${plural(hit, 'Tag', 'Tagen')} davon hast du eine Schicht. Wird der Antrag genehmigt, wird daraus ${$('lvType').value === 'vacation' ? 'Urlaub' : 'unbezahltes Frei'}.` : '.'}`;
-}
-['lvFrom', 'lvTo', 'lvType'].forEach(id => $(id).addEventListener('change', () => {
-  if (id === 'lvFrom' && (!$('lvTo').value || $('lvTo').value < $('lvFrom').value)) $('lvTo').value = $('lvFrom').value;
-  lvInfo();
-}));
-$('lvForm').addEventListener('submit', async e => {
-  e.preventDefault();
-  const msg = $('lvMsg'), body = { type: $('lvType').value, from: $('lvFrom').value, to: $('lvTo').value || $('lvFrom').value, note: $('lvNote').value.trim() };
-  msg.classList.remove('ok');
-  if (!body.from) { msg.textContent = 'Bitte den ersten Tag wählen.'; return; }
-  try {
-    await api('POST', '/api/me/leave', body);
-    $('lvForm').reset(); msg.textContent = 'Antrag gestellt. Die Personalabteilung meldet sich.'; msg.classList.add('ok');
-    await loadLeave(); renderLeave();
-  } catch (err) { msg.textContent = err.message; }
-});
-$('lvList').addEventListener('click', async e => {
-  const b = e.target.closest('[data-lvcancel]');
-  if (!b || !armed(b, 'Sicher?')) return;
-  try { await api('DELETE', `/api/me/leave/${b.dataset.lvcancel}`); await loadLeave(); renderLeave(); toast('Antrag zurückgezogen.'); } catch (err) { toast(err.message); }
-});
-$('lvFrom').min = $('lvTo').min = isoDate(new Date());
-
-/* ===== Anzeige ===== */
-function render() {
+/* ===== Rahmen ===== */
+const swapN = () => offers.filter(o => o.swapTo !== me.id).length + openShifts.filter(o => !o.requested).length;
+const unread = () => notices.filter(n => !n.read);
+const bdg = n => n ? `<span class="badge">${n}</span>` : '';
+function renderNav() {
   if (!me) return;
-  const y = view.getFullYear(), m = view.getMonth();
-  $('whoText').innerHTML = `<img src="/logo.png" alt="">${esc(me.name + (me.profile.location ? ', ' + me.profile.location : ''))}`;
-  const titles = { home: `${MONTHS[m]} ${y}`, year: String(yearSel), avail: `${MONTHS[m]} ${y}`, leave: 'Anträge', swap: 'Anträge', tickets: 'Tickets', info: 'Infos', profile: 'Profil' };
-  $('monthTitle').textContent = titles[page];
-  const arrows = ['home', 'year', 'avail'].includes(page) ? 'visible' : 'hidden';
-  const subs = SUBS[GROUP[page]];
-  $('subtabs').hidden = !subs;
-  $('subtabs').innerHTML = subs ? subs.map(([k, l]) => `<button role="tab" data-sub="${k}" aria-selected="${k === page}">${l}</button>`).join('') : '';
-  $('prev').style.visibility = $('next').style.visibility = arrows;
-  $('prev').setAttribute('aria-label', page === 'year' ? 'Vorheriges Jahr' : 'Vorheriger Monat');
-  $('next').setAttribute('aria-label', page === 'year' ? 'Nächstes Jahr' : 'Nächster Monat');
-  const n = offers.filter(o => o.swapTo !== me.id).length + openShifts.filter(o => !o.requested).length;
-  $('swapBadge').hidden = !n; $('swapBadge').textContent = n;
-  renderNotices();
-  if (page === 'home') renderMonth();
-  else if (page === 'year') renderYear();
-  else if (page === 'avail') renderAvail();
-  else if (page === 'swap') renderSwap();
-  else if (page === 'leave') renderLeave();
-  else if (page === 'info') renderNotices();
-  else renderProfile();
+  const first = g => TABS[g].map(t => t[0]).find(allowed);
+  const items = [['start', 'home', 'Start', 0, 'start'], ['shifts', 'cal', 'Schichten', swapN(), 'cal'], ['requests', 'inbox', 'Anfragen', ticketN, first('requests')], ['profile', 'user', 'Profil', 0, 'profile']].filter(i => i[4]);
+  $('nav').innerHTML = items.map(([k, ic, l, n, to]) => `<button class="navitem" data-go="${to}" aria-current="${k === (P[page] || {}).nav ? 'page' : 'false'}">${icon(ic)}${l}${bdg(n)}</button>`).join('');
 }
-
-function renderNext() {
-  const card = $('nextCard'), s = upcoming.find(x => x.absence !== 'cancelled');
-  if (!s) {
-    card.innerHTML = '<div><small>Nächste Schicht</small><span>In den nächsten 60 Tagen ist keine Schicht für dich eingetragen.</span></div>';
-    card.onclick = null; card.disabled = true;
-    return;
-  }
-  const a = areaOf(s.area);
-  const isToday = s.date === isoDate(new Date());
-  card.disabled = false;
-  card.innerHTML = `<div><small>${isToday ? 'Heute' : 'Nächste Schicht'}</small><b>${esc(longDate(s.date))}</b><span class="num">${s.start} bis ${s.end}</span>${tag(a)}${absTag(s)}</div><span aria-hidden="true">›</span>`;
-  card.onclick = () => openDay(upcoming.filter(x => x.date === s.date));
+function renderTabs() {
+  if (!me || !P[page]) return;
+  const t = (TABS[page === 'year' ? 'earn' : page] || TABS[P[page].nav] || []).filter(x => allowed(x[0]));
+  const on = t.length > 1 && t.some(x => x[0] === page);
+  $('tabs').hidden = !on;
+  $('tabs').innerHTML = on ? t.map(([k, l]) => `<button role="tab" data-go="${k}" aria-selected="${k === page}">${k === 'leave' ? leaveTab() : l}${bdg(k === 'swap' ? swapN() : k === 'tickets' ? ticketN : 0)}</button>`).join('') : '';
 }
-
-function renderMonth() {
-  const y = view.getFullYear(), m = view.getMonth(), set = S();
-  const prefix = `${y}-${pad(m + 1)}-`;
-  const list = (cache[y] || []).filter(s => s.date.startsWith(prefix)).sort(byTime);
-  const calcs = list.map(s => calc(s, set));
-  // Nur angetretene Schichten zählen zum Verdienst, geplante werden extra gezeigt
-  const done = list.map((s, i) => [s, calcs[i]]).filter(([s]) => !isPlanned(s));
-  const plan = list.map((s, i) => [s, calcs[i]]).filter(([s]) => isPlanned(s));
-  const sum = done.reduce((x, [, c]) => x + c.sum, 0);
-  const planSum = plan.reduce((x, [, c]) => x + c.sum, 0);
-  const worked = done.filter(([s]) => !s.absence).length, planned = plan.filter(([s]) => !s.absence).length;
-
-  renderNext();
-  $('earned').textContent = eur.format(sum);
-  const leftEl = $('left');
-  const planLine = planSum > 0 ? `+ ${eur.format(planSum)} geplant (${plural(plan.length, 'Eintrag', 'Einträge')})` : '';
-  if (isMini()) {
-    $('of').textContent = `bisher verdient, von ${eur.format(set.limit)} Grenze`;
-    $('bar').hidden = false;
-    const pct = set.limit > 0 ? sum / set.limit * 100 : 0, ppct = set.limit > 0 ? planSum / set.limit * 100 : 0;
-    const all = pct + ppct;
-    $('fill').style.width = Math.min(pct, 100) + '%';
-    $('fill').className = 'fill' + (all > 100 ? ' over' : all >= 85 ? ' warn' : '');
-    $('fillPlan').style.width = (ppct > 0 ? Math.min(all, 100) : 0) + '%';
-    $('bar').setAttribute('aria-valuenow', Math.round(Math.min(all, 100)));
-    const left = set.limit - sum - planSum;
-    if (left < 0) {
-      leftEl.className = 'left num over';
-      leftEl.textContent = `${planSum ? 'Mit geplanten Schichten ' : ''}${eur.format(-left)} über der Grenze`;
-      $('hint').textContent = `Mehr als ${eur.format(set.limit)} gehen beim Minijob nur in Ausnahmefällen. Sprich bitte die Personalabteilung an.`;
-    } else {
-      leftEl.className = 'left num';
-      leftEl.textContent = planSum ? `${planLine} · danach noch ${eur.format(left)} frei` : `Noch ${eur.format(left)} bis zur Grenze`;
-      $('hint').textContent = 'Brutto. Geplante Schichten zählen erst, wenn sie begonnen haben.';
-    }
-  } else {
-    $('of').textContent = 'bisher verdient im Monat (brutto)';
-    $('bar').hidden = true;
-    leftEl.className = 'left num';
-    leftEl.textContent = planLine || plural(worked, 'Schicht', 'Schichten') + ' gearbeitet';
-    const yearSum = (cache[y] || []).filter(s => !isPlanned(s)).reduce((x, s) => x + calc(s, set).sum, 0);
-    $('hint').textContent = `Dieses Jahr bisher: ${eur.format(yearSum)}. Geplante Schichten zählen erst, wenn sie begonnen haben.`;
-  }
-  $('sCount').textContent = worked;
-  $('sCountLbl').textContent = planned ? `gearbeitet, ${planned} geplant` : 'gearbeitet';
-  $('sHours').textContent = hm(done.reduce((x, [, c]) => x + c.paid, 0));
-  $('sBonus').textContent = eur.format(done.reduce((x, [, c]) => x + c.bonus, 0));
-
-  // Kalender
-  const grid = $('grid'); grid.innerHTML = '';
-  const offset = (new Date(y, m, 1).getDay() + 6) % 7;
-  const days = new Date(y, m + 1, 0).getDate();
-  const today = isoDate(new Date());
-  for (let i = 0; i < offset; i++) { const d = document.createElement('div'); d.className = 'day empty'; grid.appendChild(d); }
-  for (let d = 1; d <= days; d++) {
-    const k = key(y, m, d), here = list.filter(s => s.date === k);
-    const b = document.createElement('button');
-    b.className = 'day' + (k === today ? ' today' : '');
-    let inner = `<span class="d">${d}</span>`;
-    if (here.length) {
-      const ab = absOf(here[0]), fut = here.every(isPlanned);
-      if (fut) b.classList.add('planned');
-      if (ab) {
-        b.classList.add('abs-' + here[0].absence);
-        inner += `<span class="amt">${ab.short}</span><span class="tm num">${here[0].start}</span>`;
-      } else {
-        const a = areaOf(here[0].area), cc = col(a);
-        if (!fut) b.style.background = cc.bg;
-        const tot = here.reduce((x, s) => x + calc(s, set).sum, 0);
-        const night = here.some(s => calc(s, set).bonusMin > 0);
-        inner += fut
-          ? `<span class="amt num" style="color:${cc.fg}">${here[0].start}</span><span class="tm">geplant</span>`
-          : `<span class="amt num" style="color:${cc.fg}">${Math.round(tot)} €</span><span class="tm">${a ? esc(a.name) : here[0].start}</span>` + (night ? `<span class="moon" style="color:${cc.fg}" aria-hidden="true">☾</span>` : '');
-      }
-      b.onclick = () => openDay(here);
-    } else {
-      b.style.cursor = 'default';
-      b.tabIndex = -1;
-    }
-    b.innerHTML = inner;
-    b.setAttribute('aria-label', `${d}. ${MONTHS[m]}` + (here.length ? `, ${plural(here.length, 'Eintrag', 'Einträge')}${here.every(isPlanned) ? ', geplant' : ''}` : ', keine Schicht'));
-    grid.appendChild(b);
-  }
-
-  // Liste
-  const ul = $('list'); ul.innerHTML = '';
-  if (!list.length) ul.innerHTML = '<div class="none">In diesem Monat sind noch keine Schichten für dich eingetragen.</div>';
-  list.forEach((s, i) => {
-    const c = calcs[i], ab = absOf(s), fut = isPlanned(s);
-    const el = document.createElement('button');
-    el.className = 'shift' + (fut ? ' planned' : '');
-    const detail = ab
-      ? (ab.paid ? `${hm(c.paid)} bezahlt` : 'unbezahlt')
-      : `${hm(c.paid)} bezahlt, ${c.brk ? `Pause ${s.brkStart} bis ${s.brkEnd}` : 'ohne Pause'}${c.bonusMin ? `, ${hm(c.bonusMin)} mit Zuschlag` : ''}${s.note ? ', mit Notiz' : ''}${s.offered ? ', zum Tausch freigegeben' : ''}`;
-    el.innerHTML = `<div class="l"><b class="num">${shortDate(s.date)} &nbsp;${s.start} bis ${s.end}${ab ? absTag(s) : tag(areaOf(s.area))}${fut ? '<span class="tag plantag">geplant</span>' : ''}</b><span class="num">${detail}</span></div><div class="r num">${fut ? `<small>ca.</small> ${eur.format(c.sum)}` : eur.format(c.sum)}</div>`;
-    el.onclick = () => openDay([s]);
-    ul.appendChild(el);
-  });
+function render() {
+  const p = P[page];
+  $('tline').classList.toggle('sub', !!p.back);
+  $('back').hidden = !p.back; $('back').innerHTML = icon('back');
+  $('title').textContent = page === 'start' ? `Hallo ${me.name.split(' ')[0]}` : p.title;
+  $('bell').hidden = page === 'info'; $('bell').innerHTML = icon('bell') + bdg(unread().length);
+  renderNav(); renderTabs();
+  $('ticketView').hidden = page !== 'tickets'; $('view').hidden = page === 'tickets';
+  if (page !== 'tickets') $('view').innerHTML = VIEW[page]();
 }
-
-function renderYear() {
-  const y = yearSel, set = S(), all = cache[y] || [];
-  let total = 0, planTotal = 0, count = 0, paid = 0;
-  const rows = MONTHS.map((name, m) => {
-    const prefix = `${y}-${pad(m + 1)}-`;
-    let sum = 0, plan = 0, n = 0;
-    all.filter(s => s.date.startsWith(prefix)).forEach(s => {
-      const c = calc(s, set);
-      if (isPlanned(s)) { plan += c.sum; return; }
-      sum += c.sum; paid += c.paid; if (!s.absence) n++;
-    });
-    total += sum; planTotal += plan; count += n;
-    return { m, name, sum, plan, n };
-  });
-  $('yTotal').textContent = eur.format(total);
-  $('yHint').textContent = `${plural(count, 'Schicht', 'Schichten')} gearbeitet, ${hm(paid)} bezahlt${planTotal ? ` · + ${eur.format(planTotal)} geplant` : ''}`;
-  if (isMini()) {
-    const yl = set.limit * 12, left = yl - total - planTotal;
-    $('yHint2').textContent = left >= 0 ? `Jahresgrenze ${eur.format(yl)}, noch ${eur.format(left)} frei` : `Jahresgrenze ${eur.format(yl)}, ${eur.format(-left)} darüber`;
-  } else $('yHint2').textContent = '';
-  $('yHint2').hidden = !$('yHint2').textContent;
-
-  const wrap = $('yList'); wrap.innerHTML = '';
-  rows.forEach(r => {
-    const b = document.createElement('button'); b.className = 'mrow';
-    const over = isMini() && r.sum + r.plan > set.limit;
-    const small = [r.n ? plural(r.n, 'Schicht', 'Schichten') : '', r.plan ? `+ ${eur.format(r.plan)} geplant` : ''].filter(Boolean).join(' · ');
-    b.innerHTML = `<div>${r.name}${small ? `<small>${small}</small>` : ''}</div><div class="v num${r.sum === 0 ? ' zero' : over ? ' over' : ''}">${r.sum === 0 ? '–' : eur.format(r.sum)}</div>`;
-    b.onclick = () => { view = new Date(y, r.m, 1); showPage('home'); };
-    wrap.appendChild(b);
-  });
-}
-
-/* ===== Verfügbarkeit ===== */
-function renderAvail() {
-  const y = view.getFullYear(), m = view.getMonth(), days = new Date(y, m + 1, 0).getDate();
-  const av = avCache[ym()] || {}, today = isoDate(new Date());
-  const shifts = (cache[y] || []).filter(s => s.date.startsWith(ym()));
-  const label = { full: 'Ganztags', part: 'Teilweise', none: 'Nicht' };
-  let h = '';
-  for (let d = 1; d <= days; d++) {
-    const k = key(y, m, d), a = av[k], past = k < today;
-    const wd = new Date(y, m, d).getDay();
-    const sh = shifts.filter(s => s.date === k);
-    const open = a && (a.status === 'part' || a.note || expanded.has(k));
-    h += `<div class="avrow${a ? ' st-' + a.status : ''}${past ? ' past' : ''}${wd === 0 || wd === 6 ? ' we' : ''}" data-date="${k}">
-      <div class="avhead">
-        <div class="avday"><b>${WD[wd]} ${d}.</b>${sh.length ? `<small>${sh.map(s => absOf(s) ? absOf(s).short : s.start + ' Uhr').join(', ')}</small>` : ''}</div>
-        <div class="seg" role="group" aria-label="Verfügbarkeit am ${d}. ${MONTHS[m]}">
-          ${['full', 'part', 'none'].map(st => `<button type="button" data-st="${st}" aria-pressed="${a && a.status === st}"${past ? ' disabled' : ''}>${label[st]}</button>`).join('')}
-        </div>
-      </div>
-      ${open ? `<div class="avmore">
-        ${a.status === 'part' ? `<label>Von<input type="time" data-f="start" value="${a.start}"${past ? ' disabled' : ''}></label><label>Bis<input type="time" data-f="end" value="${a.end}"${past ? ' disabled' : ''}></label>` : ''}
-        <label class="full">Wunsch oder Notiz (freiwillig)<input type="text" data-f="note" maxlength="200" value="${esc(a.note)}" placeholder="z. B. lieber Spätschicht"${past ? ' disabled' : ''}></label>
-      </div>` : a && !past ? '<button type="button" class="linkbtn addnote" data-note>+ Notiz</button>' : ''}
-    </div>`;
-  }
-  $('avList').innerHTML = h;
-}
-
-async function saveAvail(items) {
-  try {
-    await api('PUT', '/api/me/availability', { items });
-  } catch (e) {
-    toast(e.message);
-    try { await ensureAvail(true); } catch (e2) { /* Anzeige bleibt */ }
-    renderAvail();
-  }
-}
-
-$('avList').addEventListener('click', e => {
-  const row = e.target.closest('.avrow');
-  if (!row) return;
-  const k = row.dataset.date, map = avCache[ym()] || (avCache[ym()] = {});
-  const b = e.target.closest('button[data-st]');
-  if (b) {
-    const cur = map[k], st = b.dataset.st;
-    if (cur && cur.status === st) {
-      delete map[k];
-      expanded.delete(k);
-      saveAvail([{ date: k, status: '' }]);
-    } else {
-      const a = { date: k, status: st, start: '', end: '', note: cur ? cur.note : '' };
-      if (st === 'part') { a.start = (cur && cur.start) || S().defStart; a.end = (cur && cur.end) || S().defEnd; }
-      map[k] = a;
-      saveAvail([a]);
-    }
-    renderAvail();
-    return;
-  }
-  if (e.target.closest('[data-note]')) {
-    expanded.add(k);
-    renderAvail();
-    const inp = $('avList').querySelector(`[data-date="${k}"] [data-f="note"]`);
-    if (inp) inp.focus();
-  }
+$('back').onclick = () => go(from || P[page].back);
+$('bell').onclick = () => go('info');
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-go]');
+  if (!b) return;
+  // Unterreiter ersetzen den Verlauf, damit „Zurück“ die Seite verlässt
+  if (b.closest('#tabs')) { history.replaceState(null, '', '#' + b.dataset.go); show(b.dataset.go); } else go(b.dataset.go);
 });
-$('avList').addEventListener('change', e => {
-  const inp = e.target.closest('[data-f]'), row = e.target.closest('.avrow');
-  if (!inp || !row) return;
-  const a = (avCache[ym()] || {})[row.dataset.date];
-  if (!a) return;
-  a[inp.dataset.f] = inp.value.trim();
-  if (a.status === 'part' && (!a.start || !a.end)) return toast('Bitte von und bis ausfüllen.');
-  saveAvail([a]);
-});
-document.querySelectorAll('[data-bulk]').forEach(b => {
-  b.onclick = async () => {
-    const y = view.getFullYear(), m = view.getMonth(), days = new Date(y, m + 1, 0).getDate();
-    const map = avCache[ym()] || (avCache[ym()] = {}), today = isoDate(new Date()), items = [];
+const monthbar = (label, unit) => `<div class="monthbar"><button class="iconbtn" data-move="-1" aria-label="${unit} zurück">${icon('back')}</button><b>${label}</b><button class="iconbtn" data-move="1" aria-label="${unit} vor">${icon('chev')}</button></div>`;
+const monthName = () => `${MONTHS[view.getMonth()]} ${view.getFullYear()}`;
+
+/* ===== Bausteine ===== */
+const dateBox = d => { const x = new Date(d + 'T00:00'); return `<span class="date"><small>${WD[x.getDay()]}</small><b>${x.getDate()}</b></span>`; };
+function shiftRow(s, dateLabel) {
+  const c = calc(s, S()), fut = isPlanned(s), a = areaOf(s.area);
+  const extra = [s.offered ? (s.swapTo ? 'Tausch angefragt' : 'Zum Tausch frei') : '', s.note ? 'Notiz' : ''].filter(Boolean).join(' · ');
+  return `<button class="row" data-day="${s.date}">${dateBox(s.date)}<span class="rl"><b class="num">${time(s)}</b><small>${[dateLabel, a ? esc(a.name) : '', extra].filter(Boolean).join(' · ')}</small></span>${absOf(s) ? absTag(s) : F('earnings') ? `<span class="amt num${fut ? ' soft' : ''}">${eur.format(c.sum)}</span>` : ''}</button>`;
+}
+function monthSums(y, m) {
+  const pre = `${y}-${pad(m + 1)}-`, list = (cache[y] || []).filter(s => s.date.startsWith(pre)).sort(byTime);
+  const r = { list, sum: 0, plan: 0, paid: 0, bonus: 0, worked: 0, planned: 0 };
+  list.forEach(s => {
+    const c = calc(s, S());
+    if (isPlanned(s)) { r.plan += c.sum; if (!s.absence) r.planned++; } else { r.sum += c.sum; r.paid += c.paid; r.bonus += c.bonus; if (!s.absence) r.worked++; }
+  });
+  return r;
+}
+function moneyBar(r) {
+  if (!isMini() || !(S().limit > 0)) return '';
+  const a = r.sum / S().limit * 100, b = (r.sum + r.plan) / S().limit * 100, cls = b > 100 ? 'over' : b >= 90 ? 'warn' : '';
+  return `<div class="bar"><i class="soft ${cls}" style="width:${Math.min(b, 100)}%"></i><i class="${cls}" style="width:${Math.min(a, 100)}%"></i></div>`;
+}
+const limitText = r => { const left = S().limit - r.sum - r.plan; return left < 0 ? `${eur.format(-left)} über der Grenze` : `noch ${eur.format(left)} bis zur Grenze`; };
+const mates = s => team.filter(t => t.date === s.date && toMin(t.start) < (s.end <= s.start ? 1440 : toMin(s.end)) && (t.end <= t.start || toMin(t.end) > toMin(s.start)));
+function until(s) {
+  const m = Math.round((startOf(s) - new Date()) / 6e4);
+  if (m <= 0) return 'läuft gerade';
+  return m < 60 ? `in ${m} Min.` : m < 1440 ? `in ${Math.round(m / 60)} Std.` : `in ${plural(Math.ceil((new Date(s.date + 'T00:00') - new Date(today() + 'T00:00')) / 864e5), 'Tag', 'Tagen')}`;
+}
+
+/* ===== Ansichten ===== */
+const VIEW = {
+  start() {
+    const next = upcoming.find(s => !s.absence), un = unread();
+    const quick = [F('sick') && ['sick', 'Krank melden', 'data-act="sick"'], F('leave') && ['sun', 'Urlaub', 'data-act="vacation"'], F('tickets') && ['ticket', 'Ticket', 'data-act="ticket"'], F('availability') && ['clock', 'Verfügbar', 'data-go="avail"']].filter(Boolean);
+    const now = new Date(), r = monthSums(now.getFullYear(), now.getMonth()), rest = upcoming.filter(s => s !== next).slice(0, 3);
+    const on = next ? mates(next) : [];
+    return un.map(noticeCard).join('')
+      + (next ? `<button class="hero" data-day="${next.date}"><small>${[dayName(next.date), next.date === plusDays(1) ? '' : until(next)].filter(Boolean).join(' · ')}</small><b class="num">${time(next)}</b><span>${[areaOf(next.area)?.name, me.profile.location].filter(Boolean).map(esc).join(' · ')}</span>${on.length ? `<span class="team">Mit ${on.map(t => esc(t.name.split(' ')[0])).join(', ')}</span>` : ''}</button>`
+        : '<div class="hero"><small>Nächste Schicht</small><b>Nichts geplant</b></div>')
+      + (quick.length ? `<div class="quick">${quick.map(([ic, l, a]) => `<button ${a}>${icon(ic)}${l}</button>`).join('')}</div>` : '<div style="height:14px"></div>')
+      + (F('earnings') ? `<button class="card money" data-go="earn"><span class="top"><span>${MONTHS[now.getMonth()]}</span><b class="num">${eur.format(r.sum)}</b></span>${moneyBar(r) || '<div style="height:6px"></div>'}<small class="num">${[r.plan ? `+ ${eur.format(r.plan)} geplant` : '', isMini() ? limitText(r) : ''].filter(Boolean).join(' · ') || plural(r.worked, 'Schicht', 'Schichten')}</small></button>` : '')
+      + (lists.length ? `<h2>Checklisten</h2><div class="group">${lists.map(c => { const n = c.items.filter(i => c.done[i.id]).length; return row({ ic: n === c.items.length ? 'check' : 'list', c: n === c.items.length ? '#17803D' : '#5B6975', label: esc(c.name), value: `${n} von ${c.items.length}`, attr: `data-list="${c.id}"` }); }).join('')}</div>` : '')
+      + (swapN() ? `<h2>Zu vergeben</h2><div class="group">${row({ ic: 'swap', c: '#C77700', label: plural(swapN(), 'freie Schicht', 'freie Schichten'), attr: 'data-go="swap"' })}</div>` : '')
+      + (rest.length ? `<h2>Danach</h2><div class="group">${rest.map(s => shiftRow(s)).join('')}</div>` : '');
+  },
+  info() {
+    const all = notices.slice().sort((a, b) => (b.pinned - a.pinned) || (a.read - b.read) || b.id - a.id);
+    return all.length ? `<div class="stack">${all.map(n => `<article class="card info" style="margin:0"><div class="nhead"><b>${esc(n.title)}</b><span>${n.level === 'important' ? '<span class="pill high">Wichtig</span> ' : ''}${n.pinned ? '<span class="pill">Angepinnt</span>' : ''}</span></div>${n.body ? `<p>${nl(n.body)}</p>` : ''}<small>${esc(n.createdBy)} · ${ago(n.updatedAt)}${n.ends ? ` · bis ${deDate(n.ends)}` : ''}</small>${n.read ? '' : `<button class="linkbtn" data-read="${n.id}">Gelesen</button>`}</article>`).join('')}</div>` : '<div class="none">Keine Mitteilungen</div>';
+  },
+  cal() {
+    const y = view.getFullYear(), m = view.getMonth(), { list } = monthSums(y, m), off = (new Date(y, m, 1).getDay() + 6) % 7, days = new Date(y, m + 1, 0).getDate();
+    let g = '<div></div>'.repeat(off);
     for (let d = 1; d <= days; d++) {
-      const k = key(y, m, d);
-      if (k >= today && !map[k]) { map[k] = { date: k, status: b.dataset.bulk, start: '', end: '', note: '' }; items.push(map[k]); }
+      const k = key(y, m, d), here = list.filter(s => s.date === k), a = here[0], c = a && col(areaOf(a.area)), ab = absOf(a);
+      const chip = a ? (ab ? `<span class="t abs-${a.absence}">${ab.short}</span>` : `<span class="t num" style="background:${c.bg};color:${c.fg}">${a.start}</span>`) : '';
+      g += a ? `<button class="day${k === today() ? ' today' : ''}" data-day="${k}" aria-label="${longDate(k)}, ${here.map(time).join(', ')}"><span class="d">${d}</span>${chip}</button>` : `<div class="day${k === today() ? ' today' : ''}"><span class="d">${d}</span></div>`;
     }
-    if (!items.length) return toast('Alle Tage in diesem Monat haben schon eine Angabe.');
-    renderAvail();
-    await saveAvail(items);
-    toast(`${plural(items.length, 'Tag', 'Tage')} eingetragen.`);
-  };
-});
-
-/* ===== Schichttausch ===== */
-function renderSwap() {
-  const set = S();
-  $('openList').innerHTML = openShifts.length ? openShifts.map(o => {
-    const c = calc(o, set), cc = PALETTE[o.areaColor % PALETTE.length];
-    return `<div class="swapcard">
-      <div class="l">
-        <b class="num">${shortDate(o.date)} &nbsp;${o.start} bis ${o.end}${o.areaName ? `<span class="tag" style="background:${cc.bg};color:${cc.fg}">${esc(o.areaName)}</span>` : ''}</b>
-        <span>Von der Personalabteilung angeboten${o.note ? `: „${esc(o.note)}“` : ''}</span>
-        <span class="num">Für dich etwa ${eur.format(c.sum)}, ${hm(c.paid)} bezahlt</span>
-      </div>
-      ${o.requested
-        ? `<div class="swapstate"><span class="pill wait">Gemeldet, wartet auf HR</span><button class="linkbtn" data-unopen="${o.id}">Zurückziehen</button></div>`
-        : `<button class="btn primary" data-open="${o.id}">Ich übernehme</button>`}
-    </div>`;
-  }).join('') : '<div class="none">Gerade gibt es keine offenen Schichten.</div>';
-
-  const ol = $('offerList');
-  ol.innerHTML = offers.length ? offers.map(o => {
-    const c = calc(o, set), cc = PALETTE[o.areaColor % PALETTE.length];
-    return `<div class="swapcard">
-      <div class="l">
-        <b class="num">${shortDate(o.date)} &nbsp;${o.start} bis ${o.end}${o.areaName ? `<span class="tag" style="background:${cc.bg};color:${cc.fg}">${esc(o.areaName)}</span>` : ''}</b>
-        <span>von ${esc(o.fromName)}${o.offerNote ? `: „${esc(o.offerNote)}“` : ''}</span>
-        <span class="num">Für dich etwa ${eur.format(c.sum)}, ${hm(c.paid)} bezahlt</span>
-      </div>
-      ${o.swapTo === me.id
-        ? '<div class="swapstate"><span class="pill wait">Angefragt, wartet auf HR</span><button class="linkbtn" data-untake="' + o.id + '">Zurückziehen</button></div>'
-        : `<button class="btn primary" data-take="${o.id}">Übernahme anfragen</button>`}
-    </div>`;
-  }).join('') : '<div class="none">Gerade gibt niemand eine Schicht ab.</div>';
-
-  const mine = upcoming.filter(s => !s.absence).sort(byTime);
-  $('myList').innerHTML = mine.length ? mine.map(s => `<div class="swapcard${s.offered ? ' offered' : ''}">
-      <div class="l">
-        <b class="num">${shortDate(s.date)} &nbsp;${s.start} bis ${s.end}${tag(areaOf(s.area))}</b>
-        <span>${!s.offered ? 'Nicht freigegeben' : s.swapTo ? `${esc(s.swapToName)} möchte übernehmen, wartet auf Bestätigung durch HR` : `Zum Tausch freigegeben${s.offerNote ? `: „${esc(s.offerNote)}“` : ''}`}</span>
-      </div>
-      ${s.offered ? `<button class="btn" data-unoffer="${s.id}">Zurücknehmen</button>` : `<button class="btn" data-offer="${s.id}">Freigeben</button>`}
-    </div>`).join('') : '<div class="none">In den nächsten 60 Tagen hast du keine Schichten.</div>';
-}
-
-async function afterSwap(msg) {
-  cache = {};
-  await Promise.all([loadUpcoming(), ensureYear(view.getFullYear())]);
-  render();
-  toast(msg);
-}
-$('offerList').addEventListener('click', async e => {
-  const un = e.target.closest('[data-untake]');
-  if (un) {
-    try { await api('DELETE', `/api/me/offers/${un.dataset.untake}/request`); await afterSwap('Anfrage zurückgezogen.'); } catch (err) { toast(err.message); }
-    return;
+    return monthbar(monthName(), 'Monat') + `<section class="card cal"><div class="dow">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(w => `<div>${w}</div>`).join('')}</div><div class="grid">${g}</div></section>`
+      + `<div style="height:14px"></div>` + (list.length ? `<div class="group">${list.map(s => shiftRow(s)).join('')}</div>` : `<div class="none">${cache[y] ? 'Keine Schichten' : 'Lädt …'}</div>`);
+  },
+  avail() {
+    const y = view.getFullYear(), m = view.getMonth(), days = new Date(y, m + 1, 0).getDate(), av = avCache[ym()], min = plusDays(me.config.rules.availNotice);
+    if (!av) return monthbar(monthName(), 'Monat') + '<div class="none">Lädt …</div>';
+    const shifts = (cache[y] || []).filter(s => s.date.startsWith(ym()));
+    let h = '', open = 0;
+    for (let d = 1; d <= days; d++) {
+      const k = key(y, m, d), a = av[k], lock = k < min, wd = new Date(y, m, d).getDay(), sh = shifts.filter(s => s.date === k);
+      if (k < today()) continue;
+      if (!lock && !a) open++;
+      h += `<div class="avrow${wd % 6 === 0 ? ' we' : ''}" data-date="${k}"><div class="avhead"><div class="avday"><b>${WD[wd]}, ${d}.</b>${sh.length ? `<small class="num">${sh.map(s => absOf(s) ? absOf(s).name : `Schicht ${s.start}`).join(', ')}</small>` : ''}</div>
+        <div class="seg" role="group" aria-label="${longDate(k)}">${[['full', 'Ja'], ['part', 'Teils'], ['none', 'Nein']].map(([st, l]) => `<button type="button" data-st="${st}" aria-pressed="${!!a && a.status === st}"${lock ? ' disabled' : ''}>${l}</button>`).join('')}</div></div>
+        ${a && (a.status === 'part' || a.note || expanded.has(k)) ? `<div class="avmore">${a.status === 'part' ? `<input type="time" data-f="start" aria-label="Von" value="${a.start}"${lock ? ' disabled' : ''}><input type="time" data-f="end" aria-label="Bis" value="${a.end}"${lock ? ' disabled' : ''}>` : ''}<input class="full" type="text" data-f="note" maxlength="200" aria-label="Notiz" placeholder="Notiz" value="${esc(a.note)}"${lock ? ' disabled' : ''}></div>` : a && !lock ? '<button type="button" class="linkbtn small" data-note>Notiz hinzufügen</button>' : ''}</div>`;
+    }
+    return monthbar(monthName(), 'Monat') + (h ? `${open ? `<div class="group" style="margin-bottom:14px"><div class="row"><span class="rl">${plural(open, 'Tag', 'Tage')} offen</span><button class="smallbtn" data-bulk="full">Alle Ja</button><button class="smallbtn" data-bulk="none">Alle Nein</button></div></div>` : ''}<div class="group">${h}</div>` : '<div class="none">Dieser Monat ist vorbei</div>');
+  },
+  swap() {
+    const card = (o, who, note, btn) => { const c = calc(o, S()); return `<div class="offer"><div class="otop">${dateBox(o.date)}<div class="oinfo"><b class="num">${time(o)}</b> ${areaTag(o)}${who ? `<span>${who}</span>` : ''}${note ? `<span>„${esc(note)}“</span>` : ''}</div>${F('earnings') ? `<span class="amt num">${eur.format(c.sum)}</span>` : ''}</div><div class="obtn">${btn}</div></div>`; };
+    const free = openShifts.map(o => card(o, esc(o.location), o.note, o.requested ? `<span class="pill wait">Gemeldet</span><button class="linkbtn" data-unopen="${o.id}">Zurückziehen</button>` : `<button class="smallbtn primary" data-open="${o.id}">Übernehmen</button>`))
+      .concat(offers.map(o => card(o, `von ${esc(o.fromName)}`, o.offerNote, o.swapTo === me.id ? `<span class="pill wait">Angefragt</span><button class="linkbtn" data-untake="${o.id}">Zurückziehen</button>` : `<button class="smallbtn primary" data-take="${o.id}">Übernehmen</button>`)));
+    const mine = F('swap') ? upcoming.filter(s => !s.absence && s.date >= today()) : [];
+    return `<h2>Zu vergeben</h2>${free.length ? `<div class="group">${free.join('')}</div>` : '<div class="none">Gerade keine freien Schichten</div>'}`
+      + (mine.length ? `<h2>Meine Schichten</h2><div class="group">${mine.map(s => `<div class="row">${dateBox(s.date)}<span class="rl"><b class="num">${time(s)}</b><small>${s.offered ? (s.swapTo ? `${esc(s.swapToName)} möchte übernehmen` : 'Zum Tausch frei') : esc(areaOf(s.area)?.name || '')}</small></span>${s.offered ? `<button class="smallbtn" data-unoffer="${s.id}">Zurücknehmen</button>` : `<button class="smallbtn" data-offer="${s.id}">Abgeben</button>`}</div>`).join('')}</div>` : '');
+  },
+  leave() {
+    const ST = { pending: ['Offen', 'wait'], approved: ['Genehmigt', 'ok'], rejected: ['Abgelehnt', 'no'], cancelled: ['Zurückgezogen', ''] };
+    const IC = { vacation: ['sun', '#D98A00'], unpaid: ['cal', '#5B6975'], sick: ['sick', '#C8322B'] };
+    return `<div class="actions" style="margin:4px 0 14px">${F('leave') ? `<button class="btn primary" data-act="vacation">${icon('plus')}Antrag</button>` : ''}${F('sick') ? `<button class="btn" data-act="sick" style="background:var(--card)">${icon('sick')}Krank melden</button>` : ''}</div>`
+      + (myLeave.length ? `<div class="group">${myLeave.map(l => { const [t, c] = l.type === 'sick' && l.status === 'approved' ? ['Bestätigt', 'ok'] : ST[l.status] || ['', ''], [ic, cc] = IC[l.type]; return `<div class="row"><span class="ic" style="--c:${cc}">${icon(ic)}</span><span class="rl">${LEAVE[l.type]}<small class="num">${span(l)} · ${plural(l.days, 'Tag', 'Tage')}</small>${l.hrNote ? `<small>Antwort: ${esc(l.hrNote)}</small>` : ''}${l.status === 'pending' ? `<button class="linkbtn small" data-lvcancel="${l.id}">Zurückziehen</button>` : ''}</span><span class="pill ${c}">${t}</span></div>`; }).join('')}</div>` : '<div class="none">Noch keine Anträge</div>');
+  },
+  earn() {
+    const y = view.getFullYear(), m = view.getMonth(), r = monthSums(y, m);
+    return monthbar(monthName(), 'Monat') + `<section class="card earn"><div class="big num">${eur.format(r.sum)}</div>${moneyBar(r)}<p class="note num">${[r.plan ? `+ ${eur.format(r.plan)} geplant` : '', isMini() ? `<span class="${r.sum + r.plan > S().limit ? 'over' : ''}">${limitText(r)}</span>` : ''].filter(Boolean).join('<br>') || 'brutto'}</p></section>
+      <div class="stats"><div class="card"><b class="num">${r.worked}${r.planned ? ` <small class="muted">+ ${r.planned}</small>` : ''}</b><span>Schichten</span></div><div class="card"><b class="num">${decH(r.paid)} h</b><span>Arbeitszeit</span></div><div class="card"><b class="num">${eur.format(r.bonus)}</b><span>Zuschläge</span></div></div>
+      ${r.list.length ? `<div class="group">${r.list.map(s => shiftRow(s)).join('')}</div>` : ''}<p class="gt" style="text-align:center;font-weight:400">Brutto, ohne Gewähr</p>`;
+  },
+  year() {
+    const ms = MONTHS.map((n, m) => ({ n, m, ...monthSums(yearSel, m) })), sum = k => ms.reduce((x, r) => x + r[k], 0), max = Math.max(...ms.map(r => r.sum + r.plan), 1);
+    return monthbar(yearSel, 'Jahr') + `<section class="card earn"><div class="big num">${eur.format(sum('sum'))}</div><p class="note num" style="margin-top:6px">${plural(sum('worked'), 'Schicht', 'Schichten')} · ${decH(sum('paid'))} h${sum('plan') ? `<br>+ ${eur.format(sum('plan'))} geplant` : ''}</p></section>
+      <div class="group" style="margin-top:14px">${ms.map(r => `<button class="row" data-month="${r.m}"><span class="rl">${r.n}${r.sum + r.plan ? `<span class="bar" style="display:block;height:5px;margin-top:6px"><i class="soft" style="width:${(r.sum + r.plan) / max * 100}%"></i><i style="width:${r.sum / max * 100}%"></i></span>` : ''}</span><span class="amt num${r.sum ? '' : ' soft'}" style="min-width:92px;text-align:right">${r.sum ? eur.format(r.sum) : r.plan ? eur.format(r.plan) : '–'}</span></button>`).join('')}</div>`;
+  },
+  profile() {
+    const w = me.personalReq ? '<span class="pill wait">In Prüfung</span>' : '';
+    const g = a => { const x = a.filter(Boolean); return x.length ? `<div class="group">${x.join('')}</div>` : ''; };
+    const T = { auto: 'Automatisch', light: 'Hell', dark: 'Dunkel' };
+    return `<div class="person"><div class="avatar">${esc(initials(me.name))}</div><b>${esc(me.name)}</b><span class="muted small">${[isMini() ? 'Minijob' : 'Teilzeit', me.profile.location].filter(Boolean).map(esc).join(' · ')}</span></div>`
+      + g([row({ ic: 'user', c: '#2B65D9', label: 'Persönliche Daten', attr: 'data-go="personal"', right: w }), row({ ic: 'bank', c: '#17803D', label: 'Bankverbindung', attr: 'data-go="bank"' }), row({ ic: 'doc', c: '#6B7580', label: 'Arbeitsvertrag', attr: 'data-go="contract"' })])
+      + g([F('earnings') && row({ ic: 'euro', c: '#B26A00', label: 'Verdienst', attr: 'data-go="earn"' }), F('earnings') && row({ ic: 'down', c: '#0A7C82', label: 'Übersicht herunterladen', attr: 'data-go="export"' }), F('calendar') && row({ ic: 'cal', c: '#C8322B', label: 'Kalender-Abo', value: me.calendar ? 'An' : 'Aus', attr: 'data-go="sync"' }), me.config.contacts.length && row({ ic: 'phone', c: '#17803D', label: 'Kontakte', attr: 'data-go="contacts"' })])
+      + g([row({ ic: 'moon', c: '#4B3FB0', label: 'Darstellung', tag: 'label', arrow: false, right: `<select class="in" id="theme">${Object.entries(T).map(([k, v]) => `<option value="${k}"${k === Theme.get() ? ' selected' : ''}>${v}</option>`).join('')}</select>` }), row({ ic: 'lock', c: '#3F4B56', label: 'Passwort & Sicherheit', attr: 'data-go="security"' })])
+      + g([row({ label: 'Abmelden', cls: 'red center', attr: 'data-act="logout"', arrow: false })]);
+  },
+  personal() { return pdForm([['street', 'Straße und Hausnummer', 'text', 'street-address', 100, 1], ['zip', 'PLZ', 'text', 'postal-code', 10], ['city', 'Ort', 'text', 'address-level2', 60], ['phone', 'Telefon', 'tel', 'tel', 40, 1], ['email', 'E-Mail', 'email', 'email', 120, 1]]); },
+  bank() { return pdForm([['holder', 'Kontoinhaber', 'text', 'name', 80, 1], ['iban', 'IBAN', 'text', 'off', 42, 1], ['bic', 'BIC (freiwillig)', 'text', 'off', 14, 1]]); },
+  contract() {
+    const p = me.profile, s = p.settings;
+    const r = [['Beschäftigung', isMini() ? 'Minijob' : 'Teilzeit'], ['Standort', esc(p.location || '–')], ['Abteilungen', p.areas.map(a => esc(a.name)).join(', ')], ['Stundenlohn', eur.format(s.wage)], ['Zuschlag', `${s.pct.toLocaleString('de-DE')} %, ${s.from} – ${s.to}`], ...(isMini() ? [['Monatsgrenze', eur.format(s.limit)]] : []), ['Benutzername', esc(me.username)]];
+    return `<div class="group">${r.map(([k, v]) => `<div class="row"><span class="rl">${k}</span><span class="rv num" style="white-space:normal">${v}</span></div>`).join('')}</div>`;
+  },
+  export() {
+    const y = new Date().getFullYear(), m = new Date().getMonth();
+    return `<div class="group"><label class="row"><span class="rl">Monat</span><select class="in" id="dlMonth"><option value="0">Ganzes Jahr</option>${MONTHS.map((n, i) => `<option value="${i + 1}"${i === m ? ' selected' : ''}>${n}</option>`).join('')}</select></label><label class="row"><span class="rl">Jahr</span><select class="in" id="dlYear">${[y - 2, y - 1, y, y + 1].map(v => `<option${v === y ? ' selected' : ''}>${v}</option>`).join('')}</select></label></div><div class="actions" style="margin-top:14px"><button class="btn primary" data-act="pdf">PDF</button><button class="btn primary" data-act="csv">Excel</button></div>`;
+  },
+  sync() {
+    if (!me.calendar) return `<div class="card stack"><p>Deine Schichten erscheinen automatisch im Kalender deines Handys.</p><button class="btn primary" data-act="calOn">Einschalten</button></div>`;
+    return `<div class="group"><a class="row" href="webcal://${location.host}${me.calendar}"><span class="ic" style="--c:#C8322B">${icon('cal')}</span><span class="rl">Zum Kalender hinzufügen</span>${chev}</a>${row({ ic: 'doc', label: 'Link kopieren', sub: 'z. B. für Google Kalender', attr: 'data-act="calCopy"', arrow: false })}</div><p class="gt" style="font-weight:400">Wer den Link kennt, sieht deine Schichten. Gib ihn nicht weiter.</p><div class="group">${row({ label: 'Neuen Link erstellen', attr: 'data-act="calNew"', arrow: false })}${row({ label: 'Ausschalten', cls: 'red', attr: 'data-act="calOff"', arrow: false })}</div>`;
+  },
+  contacts() {
+    return `<div class="stack">${me.config.contacts.map(c => `<div class="group" style="margin:0"><div class="row"><span class="avatar s">${esc(initials(c.name))}</span><span class="rl"><b>${esc(c.name)}</b>${c.role ? `<small>${esc(c.role)}</small>` : ''}</span>${c.email ? `<a class="iconbtn fill" href="mailto:${encodeURIComponent(c.email)}" aria-label="E-Mail an ${esc(c.name)}">${icon('mail')}</a>` : ''}${c.phone ? `<a class="iconbtn fill" href="tel:${esc(c.phone.replace(/[^+\d]/g, ''))}" aria-label="${esc(c.name)} anrufen">${icon('phone')}</a>` : ''}</div></div>`).join('')}</div>`;
+  },
+  security() {
+    return `<form class="card" id="pwForm" novalidate><div class="fields"><label class="full">Bisheriges Passwort<input type="password" name="pwOld" autocomplete="current-password"></label><label class="full">Neues Passwort<input type="password" name="pwNew" autocomplete="new-password" placeholder="Mindestens 8 Zeichen"></label><label class="full">Neues Passwort wiederholen<input type="password" name="pwRep" autocomplete="new-password"></label><p class="msg full" id="pwMsg" aria-live="polite"></p><button class="btn primary full" type="submit">Passwort ändern</button></div></form><div class="group">${row({ label: 'Andere Geräte abmelden', cls: 'red', attr: 'data-act="others"', arrow: false })}</div>`;
   }
-  const b = e.target.closest('[data-take]');
-  if (!b || !armed(b, 'Wirklich anfragen?')) return;
-  b.disabled = true;
-  try {
-    await api('POST', `/api/me/offers/${b.dataset.take}/request`);
-    await afterSwap('Angefragt. Die Personalabteilung muss noch zustimmen.');
-  } catch (err) {
-    toast(err.message);
-    await loadUpcoming().catch(() => {});
-    render();
-  }
-});
-$('openList').addEventListener('click', async e => {
-  const un = e.target.closest('[data-unopen]'), b = e.target.closest('[data-open]');
-  if (un) {
-    try { await api('DELETE', `/api/me/open-shifts/${un.dataset.unopen}/request`); await afterSwap('Meldung zurückgezogen.'); } catch (err) { toast(err.message); }
-    return;
-  }
-  if (!b || !armed(b, 'Wirklich melden?')) return;
-  b.disabled = true;
-  try {
-    await api('POST', `/api/me/open-shifts/${b.dataset.open}/request`);
-    await afterSwap('Gemeldet. Die Personalabteilung entscheidet, wer die Schicht bekommt.');
-  } catch (err) {
-    toast(err.message);
-    await loadUpcoming().catch(() => {});
-    render();
-  }
-});
-let offerShift = null;
-$('myList').addEventListener('click', async e => {
-  const off = e.target.closest('[data-offer]'), un = e.target.closest('[data-unoffer]');
-  if (off) {
-    offerShift = upcoming.find(s => s.id === Number(off.dataset.offer));
-    $('offInfo').textContent = `${longDate(offerShift.date, true)}, ${offerShift.start} bis ${offerShift.end} Uhr`;
-    $('offNote').value = '';
-    $('scrimOffer').classList.add('open');
-    $('offNote').focus();
-  } else if (un) {
-    try {
-      await api('DELETE', `/api/me/shifts/${un.dataset.unoffer}/offer`);
-      await afterSwap('Freigabe zurückgenommen.');
-    } catch (err) { toast(err.message); }
-  }
-});
-const closeOffer = () => $('scrimOffer').classList.remove('open');
-$('offCancel').onclick = closeOffer;
-$('offerForm').addEventListener('submit', async e => {
-  e.preventDefault();
-  try {
-    await api('POST', `/api/me/shifts/${offerShift.id}/offer`, { note: $('offNote').value.trim() });
-    closeOffer();
-    await afterSwap('Schicht zum Tausch freigegeben.');
-  } catch (err) { toast(err.message); }
-});
-
-/* ===== Profil ===== */
+};
+const LEAVE = { vacation: 'Urlaub', unpaid: 'Unbezahltes Frei', sick: 'Krankmeldung' };
+const span = l => l.from === l.to ? deDate(l.from) : `${deDate(l.from).slice(0, 6)} – ${deDate(l.to)}`;
+const noticeCard = n => `<section class="notice ${n.level}"${n.level === 'important' ? ' role="alert"' : ''}><div class="nhead"><b>${esc(n.title)}</b><button class="iconbtn" data-read="${n.id}" aria-label="Gelesen">${icon('x')}</button></div>${n.body ? `<p>${nl(n.body)}</p>` : ''}</section>`;
 const ibanFmt = v => String(v || '').replace(/\s+/g, '').toUpperCase().replace(/(.{4})(?=.)/g, '$1 ');
-function renderProfile() {
-  const p = me.profile, s = p.settings, mini = isMini();
-  const f = $('pdForm').elements, req = me.personalReq, pd = req || me.personal || {};
-  $('pdReq').hidden = !req;
-  if (req) $('pdReqText').textContent = 'Bis dahin gelten deine bisherigen Daten. Unten siehst du die beantragten Angaben.';
-  if (!$('pdForm').contains(document.activeElement)) {
-    ['street', 'zip', 'city', 'phone', 'email', 'holder', 'bic'].forEach(n => { f[n].value = pd[n] || ''; });
-    f.iban.value = ibanFmt(pd.iban);
-  }
-  const rows = [
-    ['Name', esc(me.name)],
-    ['Benutzername', esc(me.username)],
-    ['Beschäftigung', mini ? 'Minijob' : 'Teilzeit'],
-    ['Standort', esc(p.location || 'Nicht festgelegt')],
-    ['Stundenlohn', eur.format(s.wage)],
-    ['Zuschlag', `${s.pct.toLocaleString('de-DE')} % von ${s.from} bis ${s.to} Uhr`],
-    ...(mini ? [['Monatsgrenze', eur.format(s.limit)]] : [])
-  ];
-  $('pfContract').innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${v}</dd></div>`).join('');
-  $('pfAreas').innerHTML = p.areas.map(tag).join('');
-  $('rulesNote').textContent = mini
-    ? 'Eine Schicht zählt zu dem Monat, in dem sie beginnt. Alle Beträge sind brutto und ohne Gewähr; maßgeblich ist deine Lohnabrechnung.'
-    : 'Eine Schicht zählt zu dem Monat, in dem sie beginnt. Alle Beträge sind brutto, ohne Steuern und Sozialabgaben; maßgeblich ist deine Lohnabrechnung.';
+function pdForm(f) {
+  const d = me.personalReq || me.personal || {};
+  return `${me.personalReq ? `<div class="group" style="margin-bottom:14px"><div class="row"><span class="rl">Änderung wird geprüft</span><button class="smallbtn" data-act="pdCancel">Zurückziehen</button></div></div>` : ''}<form class="card" id="pdForm" novalidate><div class="fields">${f.map(([k, l, t, ac, max, full]) => `<label class="${full ? 'full' : ''}">${l}<input type="${t}" name="${k}" autocomplete="${ac}" maxlength="${max}" autocapitalize="${t === 'email' ? 'off' : 'on'}" value="${esc(k === 'iban' ? ibanFmt(d[k]) : d[k] || '')}"></label>`).join('')}<p class="msg full" aria-live="polite"></p><button class="btn primary full" type="submit">Speichern</button></div></form>`;
 }
-$('pdForm').elements.iban.addEventListener('blur', e => { e.target.value = ibanFmt(e.target.value); });
-$('pdForm').addEventListener('submit', async e => {
-  e.preventDefault();
-  const f = $('pdForm').elements, msg = $('pdMsg');
-  const body = {};
-  ['street', 'zip', 'city', 'phone', 'email', 'holder', 'iban', 'bic'].forEach(n => { body[n] = f[n].value.trim(); });
-  const btn = $('pdForm').querySelector('[type=submit]');
-  btn.disabled = true;
-  try {
-    me = await api('PUT', '/api/me/personal', body);
-    renderProfile();
-    msg.textContent = me.personalReq ? 'Änderung beantragt. Die Personalabteilung bestätigt sie.' : 'Keine Änderung gegenüber deinen gespeicherten Daten.';
-    msg.classList.add('ok');
-  } catch (err) {
-    msg.textContent = err.message; msg.classList.remove('ok');
-  } finally { btn.disabled = false; }
-});
 
-$('pdReqCancel').onclick = async () => {
-  try {
-    me = await api('DELETE', '/api/me/personal');
-    $('pdForm').querySelectorAll('input').forEach(i => i.blur());
-    renderProfile();
-    $('pdMsg').textContent = 'Antrag zurückgezogen.'; $('pdMsg').classList.add('ok');
-  } catch (err) { toast(err.message); }
+/* ===== Aktionen ===== */
+const reload = async msg => { await refresh(); render(); if (msg) toast(msg); };
+const ACT = {
+  ticket: () => Tickets.create(), vacation: () => leaveSheet('vacation'), sick: () => leaveSheet('sick'), logout,
+  others: async b => { if (!armed(b, 'Wirklich abmelden?')) return; await api('POST', '/api/me/logout-others', {}); toast('Alle anderen Geräte sind abgemeldet.'); },
+  pdCancel: async () => { me = await api('DELETE', '/api/me/personal'); render(); toast('Zurückgezogen.'); },
+  calOn: async () => { me = await api('POST', '/api/me/calendar', {}); render(); },
+  calNew: async b => { if (!armed(b, 'Alter Link funktioniert dann nicht mehr. Fortfahren?')) return; me = await api('POST', '/api/me/calendar', {}); render(); toast('Neuer Link erstellt.'); },
+  calOff: async b => { if (!armed(b, 'Wirklich ausschalten?')) return; me = await api('DELETE', '/api/me/calendar'); render(); },
+  calCopy: async () => { const u = location.origin + me.calendar; try { await navigator.clipboard.writeText(u); toast('Link kopiert.'); } catch (e) { Sheet.open({ title: 'Link', body: `<input type="text" readonly value="${esc(u)}">` }); } },
+  pdf: () => { const m = Number($('dlMonth').value); window.open(`/uebersicht?y=${$('dlYear').value}${m ? '&m=' + m : ''}`, '_blank'); },
+  csv
 };
+$('view').addEventListener('click', guard(async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const d = b.dataset;
+  if (d.act) await ACT[d.act](b);
+  else if (d.day) openDay(d.day);
+  else if (d.move) { const n = Number(d.move); if (page === 'year') yearSel += n; else view = new Date(view.getFullYear(), view.getMonth() + n, 1); render(); loadPage(); }
+  else if (d.month) { view = new Date(yearSel, Number(d.month), 1); go('earn'); }
+  else if (d.read) { const n = notices.find(x => x.id === Number(d.read)); if (n) n.read = true; render(); await api('POST', `/api/me/notices/${d.read}/read`); }
+  else if (d.list) checkSheet(lists.find(c => c.id === Number(d.list)));
+  else if (d.lvcancel) { if (!armed(b, 'Wirklich zurückziehen?')) return; await api('DELETE', `/api/me/leave/${d.lvcancel}`); await reload('Zurückgezogen.'); }
+  else if (d.offer) offerSheet(upcoming.find(s => s.id === Number(d.offer)));
+  else if (d.unoffer) { await api('DELETE', `/api/me/shifts/${d.unoffer}/offer`); await reload('Zurückgenommen.'); }
+  else if (d.open || d.take) {
+    if (!armed(b, 'Wirklich übernehmen?')) return;
+    try { await api('POST', d.open ? `/api/me/open-shifts/${d.open}/request` : `/api/me/offers/${d.take}/request`); await reload('Angefragt. Du bekommst die Schicht, sobald HR zustimmt.'); }
+    catch (err) { await reload(); throw err; }
+  }
+  else if (d.unopen || d.untake) { await api('DELETE', d.unopen ? `/api/me/open-shifts/${d.unopen}/request` : `/api/me/offers/${d.untake}/request`); await reload('Zurückgezogen.'); }
+  else if (d.st) setAvail(b);
+  else if (d.note !== undefined) { const k = b.closest('.avrow').dataset.date; expanded.add(k); render(); $('view').querySelector(`[data-date="${k}"] [data-f=note]`).focus(); }
+  else if (d.bulk) bulkAvail(d.bulk);
+}));
+$('view').addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'theme') Theme.set(t.value);
+  if (t.name === 'iban') t.value = ibanFmt(t.value);
+  const r = t.closest('.avrow');
+  if (r && t.dataset.f) {
+    const a = avCache[ym()][r.dataset.date];
+    a[t.dataset.f] = t.value.trim();
+    if (a.status === 'part' && (!a.start || !a.end)) return;
+    saveAvail([a]);
+  }
+});
+$('view').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, m = f.querySelector('.msg'), b = f.querySelector('[type=submit]');
+  if (f.id !== 'pdForm') return;
+  m.textContent = ''; m.classList.remove('ok'); b.disabled = true;
+  const cur = me.personalReq || me.personal || {}, body = { ...cur };
+  f.querySelectorAll('input').forEach(i => { body[i.name] = i.value.trim(); });
+  try { me = await api('PUT', '/api/me/personal', body); render(); toast(me.personalReq ? 'Gespeichert. HR prüft die Änderung.' : 'Keine Änderung.'); }
+  catch (err) { m.textContent = err.message; b.disabled = false; }
+});
+/* Passwortformular entsteht mit der Seite neu, deshalb hier anbinden */
+new MutationObserver(() => { const f = $('pwForm'); if (f && !f.dataset.on) { f.dataset.on = 1; bindPwForm(f, $('pwMsg')); } }).observe($('view'), { childList: true });
 
-/* ===== Schicht ansehen ===== */
-function openDay(list) {
-  const set = S();
-  $('dayTitle').textContent = longDate(list[0].date, true);
-  $('dayBody').innerHTML = list.slice().sort(byTime).map(s => {
-    const c = calc(s, set), ab = absOf(s);
-    return `<div class="detail">
-      <div class="dhead"><b class="num">${s.start} bis ${s.end}</b>${tag(areaOf(s.area))}${absTag(s)}</div>
-      ${isPlanned(s) ? '<p class="shnote absnote">Geplant. Der Verdienst zählt erst, wenn die Schicht begonnen hat.</p>' : ''}
-      ${ab ? `<p class="shnote absnote">${s.absence === 'cancelled' ? 'Diese Schicht wurde von der Personalabteilung abgesagt und wird nicht bezahlt.' : ab.paid ? 'Diese Zeit wird bezahlt.' : 'Diese Zeit wird nicht bezahlt.'}</p>` : ''}
-      ${s.offered ? `<p class="shnote absnote">${s.swapTo ? `${esc(s.swapToName)} möchte übernehmen, wartet auf HR.` : 'Zum Tausch freigegeben.'}</p>` : ''}
-      ${s.note ? `<p class="shnote">${esc(s.note)}</p>` : ''}
-      <dl class="kv">
-        <div><dt>Pause</dt><dd class="num">${c.brk ? `${s.brkStart} bis ${s.brkEnd}` : 'keine'}</dd></div>
-        <div><dt>Bezahlte Zeit</dt><dd class="num">${hm(c.paid)}</dd></div>
-        <div><dt>Davon mit Zuschlag</dt><dd class="num">${c.bonusMin ? hm(c.bonusMin) : '–'}</dd></div>
-        <div><dt>Grundlohn</dt><dd class="num">${eur.format(c.base)}</dd></div>
-        <div><dt>Zuschlag</dt><dd class="num">${eur.format(c.bonus)}</dd></div>
-        <div class="total"><dt>${isPlanned(s) ? 'Voraussichtlich (brutto)' : 'Verdienst (brutto)'}</dt><dd class="num">${eur.format(c.sum)}</dd></div>
-      </dl>
-    </div>`;
-  }).join('');
-  $('scrim').classList.add('open');
-  $('dayClose').focus();
+/* Verfügbarkeit */
+async function saveAvail(items) {
+  try { await api('PUT', '/api/me/availability', { items }); }
+  catch (e) { toast(e.message); try { await ensureAvail(true); } catch (x) { /* Anzeige bleibt */ } render(); }
 }
-const closeDay = () => $('scrim').classList.remove('open');
-$('dayClose').onclick = closeDay;
-['scrim', 'scrimOffer'].forEach(id => $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).classList.remove('open'); }));
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeDay(); closeOffer(); } });
-
-/* ===== Navigation ===== */
-function showPage(name) {
-  page = PAGES.includes(name) ? name : 'home';
-  PAGES.forEach(n => { $('page' + n[0].toUpperCase() + n.slice(1)).hidden = n !== page; });
-  document.querySelectorAll('.navitem').forEach(b => b.setAttribute('aria-current', b.dataset.page === (GROUP[page] || page) ? 'page' : 'false'));
-  window.scrollTo(0, 0);
-  if (page === 'tickets') Tickets.load();
-  load();
-}
-async function load() {
-  try {
-    if (page === 'year') await ensureYear(yearSel);
-    else await Promise.all([ensureYear(view.getFullYear()), ensureAvail()]);
-  } catch (e) { toast(e.message); }
+function setAvail(b) {
+  const k = b.closest('.avrow').dataset.date, map = avCache[ym()], cur = map[k], st = b.dataset.st;
+  if (cur && cur.status === st) { delete map[k]; expanded.delete(k); saveAvail([{ date: k, status: '' }]); }
+  else {
+    const a = { date: k, status: st, start: '', end: '', note: cur ? cur.note : '' };
+    if (st === 'part') { a.start = S().defStart; a.end = S().defEnd; }
+    map[k] = a; saveAvail([a]);
+  }
   render();
 }
-document.querySelectorAll('.navitem').forEach(b => { b.onclick = () => showPage(b.dataset.page); });
-$('subtabs').addEventListener('click', e => { const b = e.target.closest('[data-sub]'); if (b) showPage(b.dataset.sub); });
-const move = delta => {
-  if (page === 'year') yearSel += delta; else view = new Date(view.getFullYear(), view.getMonth() + delta, 1);
-  load();
-};
-$('prev').onclick = () => move(-1);
-$('next').onclick = () => move(1);
-$('logout').onclick = logout;
-bindPwForm($('pwForm'), $('pwMsg'));
-
-/* Änderungen regelmäßig holen, aber nicht während man etwas eingibt */
-async function quietRefresh() {
-  if (document.querySelector('.scrim.open')) return;
-  const ae = document.activeElement;
-  if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return;
-  try { await refresh(); } catch (e) { /* nächster Versuch später */ }
+async function bulkAvail(st) {
+  const map = avCache[ym()], min = plusDays(me.config.rules.availNotice), days = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate(), items = [];
+  for (let d = 1; d <= days; d++) { const k = `${ym()}-${pad(d)}`; if (k >= min && !map[k]) items.push(map[k] = { date: k, status: st, start: '', end: '', note: '' }); }
+  render(); await saveAvail(items); toast(`${plural(items.length, 'Tag', 'Tage')} eingetragen.`);
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) quietRefresh(); });
-setInterval(quietRefresh, 60000);
 
-(async () => {
-  try { await refresh(); showPage('home'); } catch (e) { toast(e.message); }
-})();
+/* Urlaub, Frei, Krankmeldung */
+function leaveSheet(type) {
+  const sick = type === 'sick', R = me.config.rules, min = sick ? today() : plusDays(R.leaveNotice), from = sick ? min : '';
+  let kind = type;
+  const el = Sheet.open({
+    title: sick ? 'Krank melden' : 'Antrag stellen',
+    body: `${sick ? '' : `<div class="seg">${['vacation', 'unpaid'].map(k => `<button type="button" data-kind="${k}" aria-pressed="${k === kind}">${LEAVE[k]}</button>`).join('')}</div>`}
+      ${sick && R.sickHint ? `<div class="notice important" style="margin:0"><p>${nl(R.sickHint)}</p></div>` : ''}
+      <div class="fields"><label>Von<input type="date" name="from" min="${min}" value="${from}"></label><label>${sick ? 'Voraussichtlich bis' : 'Bis'}<input type="date" name="to" min="${min}" value="${from}"></label><label class="full">Nachricht (freiwillig)<input type="text" name="note" maxlength="300"${sick ? ' placeholder="Den Grund musst du nicht nennen"' : ''}></label></div><p class="note" id="lvHit" hidden></p>`,
+    foot: saveFoot(sick ? 'Krank melden' : 'Antrag senden'),
+    click: e => { const b = e.target.closest('[data-kind]'); if (b) { kind = b.dataset.kind; el.querySelectorAll('[data-kind]').forEach(x => x.setAttribute('aria-pressed', x === b)); } },
+    change: () => {
+      const f = el.elements; if (f.from.value && (!f.to.value || f.to.value < f.from.value)) f.to.value = f.from.value;
+      hit();
+    },
+    submit: async () => {
+      const f = el.elements;
+      if (!f.from.value) throw new Error('Bitte den ersten Tag wählen.');
+      await api('POST', '/api/me/leave', { type: kind, from: f.from.value, to: f.to.value || f.from.value, note: f.note.value.trim() });
+      Sheet.close(); await refresh(); go('leave'); render(); toast(sick ? 'Krankmeldung gesendet. Gute Besserung!' : 'Antrag gesendet.');
+    }
+  });
+  const hit = () => { const f = el.elements, n = upcoming.filter(s => s.date >= f.from.value && s.date <= f.to.value && !s.absence).length; $('lvHit').hidden = !n; $('lvHit').textContent = `In dieser Zeit: ${plural(n, 'Schicht', 'Schichten')}`; };
+  hit();
+}
 
-/* ===== Übersicht herunterladen ===== */
-(() => {
-  const y = new Date().getFullYear(), m = new Date().getMonth();
-  $('dlYear').innerHTML = [y - 2, y - 1, y, y + 1].map(v => `<option value="${v}"${v === y ? ' selected' : ''}>${v}</option>`).join('');
-  $('dlMonth').innerHTML = MONTHS.map((n, i) => `<option value="${i + 1}"${i === m ? ' selected' : ''}>${n}</option>`).join('');
-  $('dlKind').onchange = () => { $('dlMonthWrap').hidden = $('dlKind').value === 'year'; };
-})();
-const dlRange = () => {
-  const y = Number($('dlYear').value), mo = $('dlKind').value === 'month' ? Number($('dlMonth').value) : 0;
-  return mo ? { y, mo, from: `${y}-${pad(mo)}-01`, to: key(y, mo - 1, new Date(y, mo, 0).getDate()), label: `${MONTHS[mo - 1]} ${y}`, file: `${y}-${pad(mo)}` }
-    : { y, mo, from: `${y}-01-01`, to: `${y}-12-31`, label: String(y), file: String(y) };
-};
-$('dlPdf').onclick = () => {
-  const r = dlRange();
-  window.open(`/uebersicht?y=${r.y}${r.mo ? '&m=' + r.mo : ''}`, '_blank');
-};
-$('dlCsv').onclick = async () => {
-  const r = dlRange(), set = S();
-  let list;
-  try { list = await api('GET', `/api/me/shifts?from=${r.from}&to=${r.to}`); } catch (e) { return toast(e.message); }
-  const money = v => v.toFixed(2).replace('.', ',');
-  const q = v => `"${String(v).replace(/"/g, '""')}"`;
-  const rows = [['Datum', 'Wochentag', 'Beginn', 'Ende', 'Pause', 'Art', 'Bereich', 'Status', 'Bezahlte Stunden', 'Davon mit Zuschlag', 'Grundlohn €', 'Zuschlag €', 'Summe €']];
-  const tot = { done: 0, plan: 0, paid: 0 };
+/* Schicht ansehen und abgeben */
+function openDay(date) {
+  const list = Object.values(cache).flat().concat(upcoming).filter((s, i, a) => s.date === date && a.findIndex(x => x.id === s.id) === i).sort(byTime);
+  if (!list.length) return;
+  const canSwap = s => F('swap') && !s.absence && !s.offered && s.date >= plusDays(me.config.rules.swapNotice) && isPlanned(s);
+  Sheet.open({
+    title: longDate(date),
+    body: list.map(s => {
+      const c = calc(s, S()), on = s.absence ? [] : mates(s);
+      return `<div><div class="chips" style="align-items:center;margin-bottom:6px"><b class="num" style="font-size:1.25rem">${time(s)}</b>${tag(areaOf(s.area))}${absTag(s)}</div>
+        ${s.note ? `<div class="notice" style="margin:8px 0"><p>${nl(s.note)}</p></div>` : ''}
+        <dl class="kv"><div><dt>Pause</dt><dd class="num">${c.brk ? `${s.brkStart} – ${s.brkEnd}` : 'keine'}</dd></div><div><dt>Bezahlte Zeit</dt><dd class="num">${hm(c.paid)}</dd></div>
+        ${F('earnings') ? `<div><dt>Grundlohn</dt><dd class="num">${eur.format(c.base)}</dd></div><div><dt>Zuschlag${c.bonusMin ? ` (${hm(c.bonusMin)})` : ''}</dt><dd class="num">${eur.format(c.bonus)}</dd></div><div class="total"><dt>${isPlanned(s) ? 'Voraussichtlich' : 'Verdienst'}</dt><dd class="num">${eur.format(c.sum)}</dd></div>` : ''}
+        ${on.length ? `<div><dt>Mit im Dienst</dt><dd>${on.map(t => `${esc(t.name)} <span class="muted num">${t.start}</span>`).join('<br>')}</dd></div>` : ''}</dl>
+        ${canSwap(s) ? `<button type="button" class="btn block" style="margin-top:12px" data-give="${s.id}">${icon('swap')}Schicht abgeben</button>` : s.offered ? `<p class="note" style="margin-top:10px">${s.swapTo ? `${esc(s.swapToName)} möchte übernehmen` : 'Zum Tausch frei'}</p>` : ''}</div>`;
+    }).join(''),
+    click: e => { const b = e.target.closest('[data-give]'); if (b) offerSheet(list.find(s => s.id === Number(b.dataset.give))); }
+  });
+}
+function offerSheet(s) {
+  const el = Sheet.open({
+    title: 'Schicht abgeben', body: `<p><b>${longDate(s.date)}</b><br><span class="num">${time(s)}</span></p><label>Nachricht an Kollegen (freiwillig)<input type="text" name="note" maxlength="200"></label><p class="note">Bis HR zustimmt, bleibt es deine Schicht.</p>`,
+    foot: saveFoot('Abgeben'),
+    submit: async () => { await api('POST', `/api/me/shifts/${s.id}/offer`, { note: el.elements.note.value.trim() }); Sheet.close(); await reload('Kollegen können die Schicht jetzt übernehmen.'); }
+  });
+}
+function checkSheet(c) {
+  const body = () => `<div class="group">${c.items.map(i => { const x = c.done[i.id]; return `<button type="button" class="row" role="checkbox" aria-checked="${!!x}" data-item="${i.id}"><span class="check">${icon('check')}</span><span class="rl">${esc(i.text)}${x ? `<small>${esc(x.name)} · ${ago(x.at)}</small>` : ''}</span></button>`; }).join('')}</div>`;
+  const el = Sheet.open({
+    title: esc(c.name), body: body(),
+    click: guard(async e => {
+      const b = e.target.closest('[data-item]');
+      if (!b) return;
+      c = await api('PUT', `/api/me/checklists/${c.id}`, { itemId: b.dataset.item, done: b.getAttribute('aria-checked') !== 'true' });
+      lists = lists.map(x => x.id === c.id ? c : x);
+      const s = el.querySelector('.sbody'), y = s.scrollTop; s.innerHTML = body(); s.scrollTop = y; if (page === 'start') render();
+    })
+  });
+}
+
+/* Excel-Datei */
+async function csv() {
+  const y = Number($('dlYear').value), mo = Number($('dlMonth').value), label = mo ? `${MONTHS[mo - 1]} ${y}` : String(y);
+  const from = `${y}-${pad(mo || 1)}-01`, to = mo ? key(y, mo - 1, new Date(y, mo, 0).getDate()) : `${y}-12-31`, set = S();
+  const list = await api('GET', `/api/me/shifts?from=${from}&to=${to}`), money = v => v.toFixed(2).replace('.', ',');
+  // Führende Formelzeichen entschärfen, damit Excel nichts ausführt
+  const q = v => `"${String(v).replace(/^([=+@]|-(?!\d))/, "'$1").replace(/"/g, '""')}"`;
+  const out = [['Datum', 'Wochentag', 'Beginn', 'Ende', 'Pause', 'Art', 'Bereich', 'Status', 'Bezahlte Stunden', 'Davon mit Zuschlag', 'Grundlohn €', 'Zuschlag €', 'Summe €']], tot = { done: 0, plan: 0, paid: 0 };
   list.forEach(s => {
     const c = calc(s, set), ab = absOf(s), a = areaOf(s.area), fut = isPlanned(s);
     if (fut) tot.plan += c.sum; else { tot.done += c.sum; tot.paid += c.paid; }
-    rows.push([deDate(s.date), WD[new Date(s.date + 'T00:00').getDay()], s.start, s.end, c.brk ? `${s.brkStart}-${s.brkEnd}` : '',
-      ab ? ab.name : 'Schicht', a ? a.name : '', fut ? 'geplant' : 'gearbeitet', decH(c.paid), decH(c.bonusMin), money(c.base), money(c.bonus), money(c.sum)]);
+    out.push([deDate(s.date), WD[new Date(s.date + 'T00:00').getDay()], s.start, s.end, c.brk ? `${s.brkStart}-${s.brkEnd}` : '', ab ? ab.name : 'Schicht', a ? a.name : '', fut ? 'geplant' : 'gearbeitet', decH(c.paid), decH(c.bonusMin), money(c.base), money(c.bonus), money(c.sum)]);
   });
-  rows.push([], ['Summe gearbeitet', '', '', '', '', '', '', '', decH(tot.paid), '', '', '', money(tot.done)]);
-  if (tot.plan) rows.push(['Noch geplant', '', '', '', '', '', '', '', '', '', '', '', money(tot.plan)]);
-  rows.push([], [`${me.name}, Übersicht ${r.label}, erstellt am ${new Date().toLocaleDateString('de-DE')}. Alle Beträge brutto und ohne Gewähr.`]);
-  const csv = '﻿' + rows.map(x => x.map(q).join(';')).join('\r\n');
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url; link.download = `schichten-${r.file}.csv`;
-  document.body.appendChild(link); link.click(); link.remove();
+  out.push([], ['Summe gearbeitet', '', '', '', '', '', '', '', decH(tot.paid), '', '', '', money(tot.done)]);
+  if (tot.plan) out.push(['Noch geplant', '', '', '', '', '', '', '', '', '', '', '', money(tot.plan)]);
+  out.push([], [`${me.name}, Übersicht ${label}, erstellt am ${new Date().toLocaleDateString('de-DE')}. Alle Beträge brutto und ohne Gewähr.`]);
+  const url = URL.createObjectURL(new Blob(['\ufeff' + out.map(x => x.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' })), a = document.createElement('a');
+  a.href = url; a.download = `schichten-${y}${mo ? '-' + pad(mo) : ''}.csv`; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
-};
+}
+
+/* Regelmäßig auffrischen, aber nie während einer Eingabe */
+async function quiet() {
+  if (!me || document.hidden || document.querySelector('.scrim.open') || P[page].form || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '') || document.querySelector('.armed')) return;
+  try { await refresh(); if (!allowed(page)) return go('start'); if (page === 'tickets') await Tickets.load(); render(); } catch (e) { /* nächster Versuch später */ }
+}
+document.addEventListener('visibilitychange', quiet);
+setInterval(quiet, 60000);
+
+(async () => { try { await refresh(); show(location.hash.slice(1) || 'start'); } catch (e) { toast(e.message); } })();

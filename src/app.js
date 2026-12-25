@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { db, tx, ctx, query } from './db.js';
 import { ticketsApi, ticketBadge } from './tickets.js';
+import { fullConfig, mergeConfig, myChecklists, hrChecklists, calendarFeed } from './extras.js';
 
 const SESSION_MS = 14 * 24 * 3600e3;
 
@@ -78,7 +79,10 @@ const st = {
 
   myLeave: db.prepare(`SELECT * FROM staff.leave_requests WHERE user_id = ? ORDER BY date_from DESC LIMIT 100`),
   leaveById: db.prepare(`SELECT * FROM staff.leave_requests WHERE id = ?`),
-  leaveOverlap: db.prepare(`SELECT * FROM staff.leave_requests WHERE user_id = ? AND status IN ('pending', 'approved') AND date_from <= ? AND date_to >= ?`),
+  leaveOverlap: db.prepare(`SELECT * FROM staff.leave_requests WHERE user_id = ? AND status IN ('pending', 'approved') AND date_from <= ? AND date_to >= ? AND (type = 'sick') = (?::int = 1)`),
+  userByCal: db.prepare(`SELECT * FROM staff.users WHERE cal_token = ? AND cal_token <> ''`),
+  setCal: db.prepare(`UPDATE staff.users SET cal_token = ? WHERE id = ?`),
+  teamPublished: db.prepare(`SELECT s.*, u.name AS uname, u.profile AS uprofile FROM staff.shifts s JOIN staff.users u ON u.id = (nullif(s.pub, '')::jsonb->>'user_id')::int WHERE s.pub <> '' AND nullif(s.pub, '')::jsonb->>'date' BETWEEN ? AND ?`),
   insertLeave: db.prepare(`INSERT INTO staff.leave_requests (user_id, type, date_from, date_to, note) VALUES (?, ?, ?, ?, ?)`),
   setLeave: db.prepare(`UPDATE staff.leave_requests SET status = ?, hr_note = ?, decided_by = ?, decided_at = staff.now_text() WHERE id = ?`),
   pendingLeave: db.prepare(`SELECT l.*, u.name FROM staff.leave_requests l JOIN staff.users u ON u.id = l.user_id WHERE l.status = 'pending' ORDER BY l.date_from`),
@@ -112,6 +116,8 @@ const putSetting = (k, v) => {
 const newDeptId = () => 'd' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
 const depts = () => getSetting('departments', []);
 const locations = () => getSetting('locations', []);
+const config = () => fullConfig(getSetting('config', {}));
+const needs = (feature, msg = 'Diese Funktion ist ausgeschaltet.') => { if (!config().features[feature]) fail(403, msg); };
 
 /* Abteilungen eines Mitarbeiters auf die zentrale Liste abbilden; unbekannte Namen werden neu angelegt */
 function resolveAreas(list) {
@@ -156,7 +162,7 @@ const num = (v, def, max) => { const n = Number(v); return Number.isFinite(n) &&
 const time = (v, def) => TIME.test(v) ? v : def;
 const optTime = (v, def) => v === '' ? '' : time(v, def);
 
-const baseSettings = () => ({ wage: 14, pct: 15, from: '00:00', to: '06:00', limit: 603, brkStart: '22:00', brkEnd: '22:45', defStart: '18:45', defEnd: '01:25' });
+const baseSettings = () => config().defaults;
 
 function cleanProfile(p) {
   p = p && typeof p === 'object' ? p : {};
@@ -200,7 +206,7 @@ const ABSENCES = ['vacation', 'sickcert', 'sick', 'unpaid', 'unex', 'cancelled']
 /* Verfügbarkeit eines Tages; leerer Status löscht die Angabe */
 function availFields(a, today) {
   if (!a || typeof a !== 'object' || !DATE.test(a.date)) fail(400, 'Ungültiger Tag.');
-  if (a.date < today) fail(400, 'Vergangene Tage können nicht mehr geändert werden.');
+  if (a.date < today) fail(400, today > todayStr() ? `Änderungen sind erst ab dem ${today.split('-').reverse().join('.')} möglich.` : 'Vergangene Tage können nicht mehr geändert werden.');
   const status = ['full', 'part', 'none'].includes(a.status) ? a.status : '';
   let start = '', end = '';
   if (status === 'part') {
@@ -212,7 +218,7 @@ function availFields(a, today) {
 }
 
 /* Urlaubs- und Freianträge */
-const LEAVE = { vacation: 'Urlaub', unpaid: 'Unbezahltes Frei' };
+const LEAVE = { vacation: 'Urlaub', unpaid: 'Unbezahltes Frei', sick: 'Krankmeldung' };
 const leaveOut = l => ({
   id: l.id, userId: l.user_id, name: l.name, type: l.type, from: l.date_from, to: l.date_to, note: l.note,
   status: l.status, hrNote: l.hr_note, decidedBy: l.decided_by, decidedAt: l.decided_at, createdAt: l.created_at,
@@ -414,12 +420,15 @@ async function firstHr(env) {
 async function route(req, res, env) {
   const url = new URL(req.url);
   const p = url.pathname;
-  if (/^\/[a-z0-9-]+\.(css|js|svg|png)$/.test(p) && req.method === 'GET') return file(res, p.slice(1), req, env);
+  if (/^\/[a-z0-9-]+\.(css|js|svg|png|webmanifest)$/.test(p) && req.method === 'GET') return file(res, p.slice(1), req, env);
   // Einstellungen und Namen einmal je Anfrage laden
   const store = ctx.getStore();
   store.settings = new Map((await query('SELECT key, value FROM staff.settings')).rows.map(r => [r.key, r.value]));
   store.names = new Map((await query('SELECT id, name FROM staff.users')).rows.map(r => [r.id, r.name]));
   if (!depts().length) putSetting('departments', [{ id: 'd1', name: 'Allgemein', c: 0 }]);
+  if (p === '/api/public' && req.method === 'GET') { const c = config(); return json(res, { name: c.name, accent: c.accent }); }
+  const feed = p.match(/^\/kalender\/([a-f0-9]{40})\.ics$/);
+  if (feed && req.method === 'GET') return calendar(res, feed[1]);
   const user = (await currentUser(req, res));
   if (p.startsWith('/api/')) return api(req, res, url, user, env);
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Nicht erlaubt', 'text/plain; charset=utf-8');
@@ -447,6 +456,20 @@ export async function handle(req, env, database) {
       await database.close?.();
     }
   });
+}
+
+/* Eigene Schichten als Kalender-Abo; der geheime Link ersetzt die Anmeldung */
+async function calendar(res, token) {
+  const u = await st.userByCal.get(token);
+  if (!u || u.role !== 'emp' || !config().features.calendar) return send(res, 404, 'Nicht gefunden', 'text/plain; charset=utf-8');
+  const profile = JSON.parse(u.profile), today = todayStr();
+  const list = (await st.myPublished.all(u.id, addDays(today, -60), addDays(today, 365))).map(pubOut).filter(s => s.absence !== 'cancelled');
+  const items = list.sort((a, b) => a.date.localeCompare(b.date)).map(s => {
+    const a = profile.areas.find(x => x.id === s.area);
+    // Abwesenheiten ohne Grund, weil Kalender oft geteilt werden
+    return { ...s, title: s.absence ? 'Abwesend' : `Schicht${a ? ' ' + a.name : ''}`, location: s.absence ? '' : profile.location, note: s.absence ? '' : s.note };
+  });
+  return send(res, 200, calendarFeed(config().name, items, addDays), 'text/calendar; charset=utf-8');
 }
 
 /* ===== Schnittstelle ===== */
@@ -496,7 +519,12 @@ async function api(req, res, url, user, env) {
     setCookie(req, res, '', 0);
     return json(res, { ok: true });
   }
-  if (m === 'GET' && p === '/api/me') return json(res, userOut(user));
+  const meOut = u => {
+    const { defaults, templates, ...pub } = config();
+    return { ...userOut(u), config: u.role === 'hr' ? config() : pub, ...(u.role === 'emp' ? { calendar: u.cal_token ? `/kalender/${u.cal_token}.ics` : '' } : {}) };
+  };
+  if (m === 'GET' && p === '/api/me') return json(res, meOut(user));
+  if (m === 'POST' && p === '/api/me/logout-others') { await st.deleteOtherSessions.run(user.id, user.token_hash); return json(res, { ok: true }); }
   if (m === 'POST' && p === '/api/me/password') {
     const old = String(body.old || ''), pw = String(body.password || '');
     if (!(await checkPw(old, user.pw_hash))) fail(400, 'Das bisherige Passwort stimmt nicht.');
@@ -510,6 +538,13 @@ async function api(req, res, url, user, env) {
   if (user.must_change) fail(403, 'Bitte ändere zuerst dein Passwort.');
 
   if (p === '/api/tickets' || p.startsWith('/api/tickets/')) {
+    if (user.role === 'emp') needs('tickets');
+    const photo = p.match(/^\/api\/tickets\/(\d{1,9})\/photos\/(\d{1,9})$/);
+    if (photo && m === 'GET') {
+      const f = (await query('SELECT f.data, t.user_id FROM staff.ticket_photos f JOIN staff.tickets t ON t.id = f.ticket_id WHERE f.id = ? AND f.ticket_id = ?', [Number(photo[2]), Number(photo[1])])).rows[0];
+      if (!f || (user.role !== 'hr' && f.user_id !== user.id)) fail(404, 'Foto nicht gefunden.');
+      return send(res, 200, Buffer.from(f.data, 'base64'), 'image/jpeg', { 'Cache-Control': 'private, max-age=86400' });
+    }
     const out = await ticketsApi(m, p, body, user, fail);
     return json(res, out, m === 'POST' && p === '/api/tickets' ? 201 : 200);
   }
@@ -530,21 +565,44 @@ async function api(req, res, url, user, env) {
         const cur = cleanPersonal(JSON.parse(user.personal || '{}'), false);
         const req = JSON.stringify(o) === JSON.stringify(cur) ? '' : JSON.stringify(o);
         (await st.setPersonalReq.run(req, req, user.id));
-        return json(res, userOut((await st.userById.get(user.id))));
+        return json(res, meOut((await st.userById.get(user.id))));
       }
       if (m === 'DELETE') {
         (await st.setPersonalReq.run('', '', user.id));
-        return json(res, userOut((await st.userById.get(user.id))));
+        return json(res, meOut((await st.userById.get(user.id))));
       }
     }
 
+    // Kalender-Abo einrichten, erneuern oder beenden
+    if (p === '/api/me/calendar' && (m === 'POST' || m === 'DELETE')) {
+      if (m === 'POST') needs('calendar');
+      await st.setCal.run(m === 'POST' ? crypto.randomBytes(20).toString('hex') : '', user.id);
+      return json(res, meOut(await st.userById.get(user.id)));
+    }
+    // Wer arbeitet mit? Nur freigegebene Schichten am selben Standort, ohne Abwesenheiten
+    if (m === 'GET' && p === '/api/me/team') {
+      needs('team');
+      const [from, to] = range(url);
+      if (dayNo(to) - dayNo(from) > 62) fail(400, 'Ungültiger Zeitraum.');
+      const list = (await st.teamPublished.all(from, to)).filter(s => sameLocation({ profile: s.uprofile }, user)).map(s => ({ o: pubOut(s), s })).filter(({ o }) => !o.absence && o.userId !== user.id);
+      return json(res, list.map(({ o, s }) => {
+        const a = JSON.parse(s.uprofile).areas.find(x => x.id === o.area);
+        return { date: o.date, start: o.start, end: o.end, name: s.uname, areaName: a ? a.name : '', areaColor: a ? a.c : 0 };
+      }).sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start)));
+    }
+    if (p === '/api/me/checklists' || /^\/api\/me\/checklists\/\d{1,9}$/.test(p)) {
+      needs('checklists');
+      return json(res, await myChecklists(m, p, body, user, JSON.parse(user.profile).location, fail));
+    }
+
     if (p === '/api/me/availability') {
+      needs('availability');
       if (m === 'GET') {
         const [from, to] = range(url);
         return json(res, (await st.availRangeUser.all(user.id, from, to)).map(availOut));
       }
       if (m === 'PUT') {
-        const today = todayStr();
+        const today = addDays(todayStr(), config().rules.availNotice);
         const items = (Array.isArray(body.items) ? body.items.slice(0, 400) : []).map(a => availFields(a, today));
         (await tx(async () => {
           for (const a of items) {
@@ -557,6 +615,10 @@ async function api(req, res, url, user, env) {
     }
 
     // Schichttausch: Angebote anderer am selben Standort
+    if (p.startsWith('/api/me/offers') || p.startsWith('/api/me/shifts/')) needs('swap');
+    if (p.startsWith('/api/me/open-shifts')) needs('open');
+    const swapFrom = addDays(todayStr(), config().rules.swapNotice);
+    const swapLate = `Tauschen geht nur bis ${config().rules.swapNotice} Tage vor der Schicht.`;
     if (m === 'GET' && p === '/api/me/offers') {
       const list = (await st.openOffers.all(todayStr())).filter(s => pubRow(s).user_id !== user.id && (!s.swap_to || s.swap_to === user.id) && sameLocation({ profile: s.owner_profile }, user));
       return json(res, list.map(offerOut));
@@ -567,6 +629,7 @@ async function api(req, res, url, user, env) {
       if (!ps || ps.user_id !== user.id || s.user_id !== user.id) fail(404, 'Schicht nicht gefunden.');
       if (m === 'POST') {
         if (ps.date < todayStr()) fail(400, 'Vergangene Schichten können nicht getauscht werden.');
+        if (ps.date < swapFrom) fail(400, swapLate);
         if (ps.absence) fail(400, 'Diese Schicht ist als Abwesenheit eingetragen und kann nicht getauscht werden.');
         (await st.setOffer.run(1, str(body.note, 200), s.id));
         return json(res, pubOut((await st.shiftById.get(s.id))));
@@ -610,6 +673,7 @@ async function api(req, res, url, user, env) {
         if (!ps || !s.offered || ps.user_id === user.id) fail(409, 'Dieses Angebot gibt es nicht mehr.');
         if (s.swap_to && s.swap_to !== user.id) fail(409, 'Jemand anderes hat diese Schicht schon angefragt.');
         if (ps.date < todayStr()) fail(400, 'Diese Schicht liegt schon in der Vergangenheit.');
+        if (ps.date < swapFrom) fail(400, swapLate);
         if (!sameLocation((await st.userById.get(s.user_id)), user)) fail(403, 'Diese Schicht gehört zu einem anderen Standort.');
         const clash = (await clashFor(user.id, ps));
         if (clash) fail(409, clashMsg('Du hast', clash));
@@ -629,12 +693,15 @@ async function api(req, res, url, user, env) {
       if (m === 'GET') return json(res, (await st.myLeave.all(user.id)).map(leaveOut));
       if (m === 'POST') {
         const type = LEAVE[body.type] ? body.type : '';
-        if (!type) fail(400, 'Bitte Urlaub oder unbezahltes Frei wählen.');
+        const sick = type === 'sick', R = config().rules;
+        if (!type) fail(400, 'Bitte die Art des Antrags wählen.');
+        needs(sick ? 'sick' : 'leave');
         if (!DATE.test(body.from) || !DATE.test(body.to)) fail(400, 'Bitte Von und Bis angeben.');
         if (body.to < body.from) fail(400, 'Das Ende liegt vor dem Beginn.');
-        if (body.from < todayStr()) fail(400, 'Für vergangene Tage kann kein Antrag gestellt werden.');
-        if (dayNo(body.to) - dayNo(body.from) > 61) fail(400, 'Ein Antrag darf höchstens zwei Monate umfassen.');
-        if ((await st.leaveOverlap.get(user.id, body.to, body.from))) fail(409, 'Für diesen Zeitraum gibt es schon einen offenen oder genehmigten Antrag.');
+        if (body.from < todayStr()) fail(400, sick ? 'Eine Krankmeldung geht ab heute. Für frühere Tage sprich bitte die Personalabteilung an.' : 'Für vergangene Tage kann kein Antrag gestellt werden.');
+        if (!sick && body.from < addDays(todayStr(), R.leaveNotice)) fail(400, `Anträge müssen mindestens ${R.leaveNotice} Tage vorher gestellt werden.`);
+        if (dayNo(body.to) - dayNo(body.from) + 1 > (sick ? 62 : R.leaveMax)) fail(400, `Höchstens ${sick ? 62 : R.leaveMax} Tage am Stück.`);
+        if ((await st.leaveOverlap.get(user.id, body.to, body.from, sick ? 1 : 0))) fail(409, 'Für diesen Zeitraum gibt es schon ' + (sick ? 'eine Krankmeldung.' : 'einen offenen oder genehmigten Antrag.'));
         const r = (await st.insertLeave.run(user.id, type, body.from, body.to, str(body.note, 300)));
         return json(res, leaveOut((await st.leaveById.get(Number(r.lastInsertRowid)))), 201);
       }
@@ -668,16 +735,27 @@ async function api(req, res, url, user, env) {
     const note = str(body.note, 300);
     if (lv[2] === 'reject') { (await st.setLeave.run('rejected', note, user.name, l.id)); return json(res, { ok: true }); }
     let changed = 0;
+    const absence = l.type === 'sick' ? (body.absence === 'sickcert' ? 'sickcert' : 'sick') : l.type;
     (await tx(async () => {
       (await st.setLeave.run('approved', note, user.name, l.id));
       // Eingetragene Schichten im Zeitraum werden zur Abwesenheit, die Tage gelten als nicht verfügbar
-      changed = Number((await st.markAbsence.run(l.type, l.user_id, l.date_from, l.date_to)).changes);
+      changed = Number((await st.markAbsence.run(absence, l.user_id, l.date_from, l.date_to)).changes);
       const today = todayStr();
       for (let d = l.date_from; d <= l.date_to; d = addDays(d, 1)) {
-        if (d >= today) (await st.upsertAvail.run(l.user_id, d, 'none', '', '', `${LEAVE[l.type]} genehmigt`));
+        if (d >= today) (await st.upsertAvail.run(l.user_id, d, 'none', '', '', l.type === 'sick' ? 'Krankgemeldet' : `${LEAVE[l.type]} genehmigt`));
       }
     }));
     return json(res, { ok: true, shifts: changed });
+  }
+
+  /* --- Konfiguration und Checklisten --- */
+  if (p === '/api/config') {
+    if (m === 'PUT') putSetting('config', mergeConfig(config(), body, fail));
+    if (m === 'GET' || m === 'PUT') return json(res, config());
+  }
+  if (p === '/api/checklists' && (m === 'GET' || m === 'PUT')) {
+    const d = url.searchParams.get('date');
+    return json(res, await hrChecklists(m, body, DATE.test(d) ? d : '', fail));
   }
 
   /* --- Einstellungen: Standorte und Abteilungen --- */
@@ -715,7 +793,7 @@ async function api(req, res, url, user, env) {
           if (!pr.areas.length) pr.areas = [{ ...deps[0] }];
           if (JSON.stringify(pr) !== before) (await st.setProfile.run(JSON.stringify(pr), u.id));
         }
-        for (const l of locs) if (l.old && l.old !== l.name) { await st.renameNoticeLoc.run(l.name, l.old); await st.renameOpenLoc.run(l.name, l.old); }
+        for (const l of locs) if (l.old && l.old !== l.name) { await st.renameNoticeLoc.run(l.name, l.old); await st.renameOpenLoc.run(l.name, l.old); await query('UPDATE staff.checklists SET location = ? WHERE location = ?', [l.name, l.old]); }
         putSetting('locations', locs.map(l => l.name));
         putSetting('departments', deps);
       }));

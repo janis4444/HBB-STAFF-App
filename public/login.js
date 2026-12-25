@@ -8,7 +8,7 @@ function showPwForm(name, oldPw) {
   loginForm.hidden = true;
   pwForm.hidden = false;
   $('lgTitle').textContent = 'Eigenes Passwort';
-  $('lgSub').textContent = `Hallo ${name}! Du meldest dich zum ersten Mal an oder dein Passwort wurde zurückgesetzt. Wähle jetzt ein eigenes Passwort.`;
+  $('lgSub').textContent = `Hallo ${name}, wähle dein Passwort.`; $('lgSub').hidden = false;
   pwForm.elements.pwOld.value = oldPw || '';
   $('pwOldWrap').hidden = !!oldPw;
   (oldPw ? pwForm.elements.pwNew : pwForm.elements.pwOld).focus();
@@ -36,6 +36,8 @@ loginForm.addEventListener('submit', async e => {
 
 bindPwForm(pwForm, $('pwMsg'), goHome);
 $('pwCancel').onclick = logout;
+
+api('GET', '/api/public', null, { stay: true }).then(c => { if (pwForm.hidden) $('lgTitle').textContent = c.name; Theme.accent(c.accent); }, () => {});
 
 /* Schon angemeldet, aber Passwort noch nicht geändert? */
 (async () => {

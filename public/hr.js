@@ -5,7 +5,13 @@ let view = new Date(); view.setDate(1);
 let rosterMode = matchMedia('(max-width: 760px)').matches ? 'list' : 'table';
 const lastArea = {};    // Mitarbeiter-ID -> zuletzt gewählter Bereich
 
-const PAGES = ['roster', 'tickets', 'team', 'info', 'swap', 'access', 'settings', 'data'];
+// Hauptbereiche und ihre Unterseiten
+const NAV = [['overview', 'home', 'Übersicht'], ['roster', 'cal', 'Dienstplan'], ['requests', 'inbox', 'Anfragen'], ['staff', 'users', 'Team'], ['settings', 'gear', 'Einstellungen']];
+const SUB = { requests: [['tickets', 'Tickets'], ['leave', 'Abwesend'], ['swaps', 'Schichten'], ['changes', 'Daten']], staff: [['team', 'Mitarbeiter'], ['info', 'Mitteilungen']] };
+const PAGES = ['overview', 'roster', 'tickets', 'leave', 'swaps', 'changes', 'team', 'info', 'settings'];
+const groupOf = p => Object.keys(SUB).find(g => SUB[g].some(x => x[0] === p)) || p;
+const D = () => me.config.defaults;
+let counts = {};
 let settings = { locations: [], departments: [] };
 let notices = [];
 let openShifts = [];    // offene Schichten ohne Mitarbeiter, mit Interessenten
@@ -18,26 +24,6 @@ const slug = s => String(s).toLowerCase()
   .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
   .normalize('NFD').replace(/[̀-ͯ]/g, '')
   .replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '');
-
-function toast(t) {
-  const el = $('toast');
-  el.textContent = t; el.hidden = false;
-  clearTimeout(toast.h); toast.h = setTimeout(() => { el.hidden = true; }, 4500);
-}
-const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
-
-/* Zweimal klicken zum Bestätigen */
-function armed(btn, label) {
-  if (btn.classList.contains('armed')) return true;
-  btn.dataset.label = btn.textContent;
-  btn.textContent = label;
-  btn.classList.add('armed');
-  return false;
-}
-function disarm(btn) {
-  if (btn.dataset.label) btn.textContent = btn.dataset.label;
-  btn.classList.remove('armed');
-}
 
 /* ===== Laden ===== */
 const monthRange = () => {
@@ -56,34 +42,75 @@ async function loadHr() { hrUsers = await api('GET', '/api/hr-users'); }
 let leaves = { pending: [], decided: [] };
 async function loadSwaps() {
   [swaps, leaves, openShifts] = await Promise.all([api('GET', '/api/swaps'), api('GET', '/api/leave'), api('GET', '/api/open-shifts')]);
-  const n = swaps.pending.length + leaves.pending.length + employees.filter(e => e.personalReq).length + openShifts.filter(o => o.requests.length).length;
-  $('swapBadge').hidden = !n;
-  $('swapBadge').textContent = n;
+  setCounts();
 }
 
 /* ===== Seiten ===== */
+function setCounts() {
+  counts = { ...counts, leave: leaves.pending.length, swaps: swaps.pending.length + openShifts.filter(o => o.requests.length).length, changes: employees.filter(e => e.personalReq).length };
+  renderNav();
+}
+Tickets.onBadge = n => { counts.tickets = n; renderNav(); if (page === 'overview') renderOverview(); };
+function renderNav() {
+  const g = groupOf(page), b = n => n ? `<span class="badge">${n}</span>` : '', sum = k => SUB[k] ? SUB[k].reduce((x, [p]) => x + (counts[p] || 0), 0) : 0;
+  $('hrnav').innerHTML = NAV.map(([k, ic, l]) => `<button data-page="${SUB[k] ? SUB[k][0][0] : k}" aria-current="${k === g ? 'page' : 'false'}">${icon(ic)}<span>${l}</span>${b(sum(k))}</button>`).join('');
+  $('hrSub').hidden = !SUB[g];
+  if (SUB[g]) $('hrSub').innerHTML = SUB[g].map(([k, l]) => `<button data-page="${k}" aria-selected="${k === page}">${l}${b(counts[k])}</button>`).join('');
+}
+let subPage = '';
+const go = n => { if (location.hash.slice(1) === n) showPage(n); else location.hash = n; };
 function showPage(name) {
-  if (!PAGES.includes(name)) name = 'roster';
-  page = name;
-  PAGES.forEach(n => { $('pg' + n[0].toUpperCase() + n.slice(1)).hidden = n !== name; });
-  // HR-Zugänge und Daten gehören zu den Einstellungen
-  const group = ['settings', 'access', 'data'].includes(name) ? 'settings' : name;
-  document.querySelectorAll('.hrnav button').forEach(b => b.setAttribute('aria-current', b.dataset.page === group ? 'page' : 'false'));
-  $('hrSub').hidden = group !== 'settings';
-  document.querySelectorAll('#hrSub button').forEach(b => b.setAttribute('aria-current', b.dataset.page === name ? 'page' : 'false'));
-  if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+  let [p, sub = ''] = String(name).split('/');
+  if (!PAGES.includes(p)) p = 'overview';
+  page = p; subPage = sub;
+  PAGES.forEach(n => { $('pg' + n[0].toUpperCase() + n.slice(1)).hidden = n !== p; });
+  renderNav();
+  window.scrollTo(0, 0);
   render();
 }
 function render() {
-  if (page === 'roster') renderRoster();
+  if (page === 'overview') loadOverview();
+  else if (page === 'roster') renderRoster();
   else if (page === 'tickets') Tickets.load();
   else if (page === 'team') renderTeam();
-  else if (page === 'swap') renderSwap();
-  else if (page === 'settings') loadSettings().then(renderSettings, e => toast(e.message));
+  else if (['leave', 'swaps', 'changes'].includes(page)) renderSwap();
+  else if (page === 'settings') Settings.render(subPage);
   else if (page === 'info') loadNotices().then(renderNotices, e => toast(e.message));
-  else if (page === 'access') renderAccess();
 }
-document.querySelectorAll('.hrnav button, #hrSub button').forEach(b => { b.onclick = () => showPage(b.dataset.page); });
+document.addEventListener('click', e => { const b = e.target.closest('[data-page]'); if (b) go(b.dataset.page); });
+
+/* ===== Übersicht ===== */
+let ov = null;
+const loadOverview = guard(async () => {
+  renderOverview();
+  const t = isoDate(new Date()), cl = me.config.features.checklists;
+  const [sh, lists, tk] = await Promise.all([api('GET', `/api/shifts?from=${t}&to=${t}`), cl ? api('GET', '/api/checklists') : [], api('GET', '/api/tickets')]);
+  ov = { sh, lists: lists.filter(c => c.active), tickets: tk };
+  renderOverview();
+});
+function renderOverview() {
+  if (!ov) { $('pgOverview').innerHTML = '<div class="none">Lädt …</div>'; return; }
+  const open = ov.tickets.filter(t => t.status !== 'done'), high = open.filter(t => t.priority === 'high').length, drafts = pending.length;
+  const todo = [
+    [counts.tickets, 'ticket', '#2B65D9', plural(counts.tickets, 'neue Ticket-Nachricht', 'neue Ticket-Nachrichten'), 'tickets'], [leaves.pending.filter(l => l.type === 'sick').length, 'sick', '#C8322B', plural(leaves.pending.filter(l => l.type === 'sick').length, 'Krankmeldung', 'Krankmeldungen'), 'leave'],
+    [leaves.pending.filter(l => l.type !== 'sick').length, 'sun', '#B26A00', plural(leaves.pending.filter(l => l.type !== 'sick').length, 'Urlaubsantrag', 'Urlaubsanträge'), 'leave'], [counts.swaps, 'swap', '#4B3FB0', plural(counts.swaps, 'Schichtanfrage', 'Schichtanfragen'), 'swaps'],
+    [counts.changes, 'user', '#0A7C82', plural(counts.changes, 'Datenänderung', 'Datenänderungen'), 'changes'], [drafts, 'cal', '#5B6975', plural(drafts, 'Schicht nicht freigegeben', 'Schichten nicht freigegeben'), 'roster']
+  ].filter(x => x[0]);
+  const on = ov.sh.filter(s => !s.absence).sort(byStart), off = ov.sh.filter(s => s.absence && s.absence !== 'cancelled');
+  const person = s => { const e = empById(s.userId); return e ? row({ tag: 'div', label: `<b>${esc(e.name)}</b>`, sub: [areaIn(e, s.area)?.name, e.profile.location].filter(Boolean).map(esc).join(' · '), right: s.absence ? absTag(s) : `<span class="num">${s.start} – ${s.end}</span>` }) : ''; };
+  const free = openShifts.slice(0, 5);
+  $('pgOverview').innerHTML = `<div class="toolbar"><h1>${new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</h1></div><div class="ovgrid">
+    <div><h2>Zu erledigen</h2>${todo.length ? `<div class="group">${todo.map(([, ic, c, l, p]) => row({ ic, c, label: l, attr: `data-page="${p}"` })).join('')}</div>` : '<div class="none">Alles erledigt</div>'}
+      <h2>Tickets</h2><div class="stats2"><button class="card" data-page="tickets"><b class="num">${open.length}</b><span>offen</span></button><button class="card" data-page="tickets"><b class="num">${high}</b><span>wichtig</span></button></div></div>
+    <div><h2>Heute im Dienst</h2>${on.length ? `<div class="group">${on.map(person).join('')}</div>` : '<div class="none">Niemand eingetragen</div>'}${off.length ? `<h2>Abwesend</h2><div class="group">${off.map(person).join('')}</div>` : ''}</div>
+    <div>${ov.lists.length ? `<h2>Checklisten heute</h2><div class="group">${ov.lists.map(c => { const n = c.items.filter(i => c.done[i.id]).length; return row({ label: esc(c.name), sub: esc(c.location), value: `${n} von ${c.items.length}`, attr: `data-clist="${c.id}"` }); }).join('')}</div>` : ''}
+      <h2>Offene Schichten</h2>${free.length ? `<div class="group">${free.map(o => row({ label: `${shortDate(o.date)} <span class="num">${o.start} – ${o.end}</span>`, sub: esc([o.areaName, o.location].filter(Boolean).join(' · ')), value: o.requests.length ? plural(o.requests.length, 'Meldung', 'Meldungen') : '', attr: `data-opview="${o.id}"` })).join('')}</div>` : '<div class="none">Keine</div>'}</div></div>`;
+}
+$('pgOverview').addEventListener('click', e => {
+  const o = e.target.closest('[data-opview]'), c = e.target.closest('[data-clist]');
+  if (o) openOpen(openShifts.find(x => x.id === Number(o.dataset.opview)));
+  if (c) { const l = ov.lists.find(x => x.id === Number(c.dataset.clist)); Sheet.open({ title: esc(l.name), body: `<div class="group">${l.items.map(i => { const d = l.done[i.id]; return `<div class="row" aria-checked="${!!d}"><span class="check">${icon('check')}</span><span class="rl">${esc(i.text)}${d ? `<small>${esc(d.name)} · ${ago(d.at)}</small>` : ''}</span></div>`; }).join('')}</div>` }); }
+});
 
 /* ===== Minijob: was ist im Monat noch frei? ===== */
 const hrs = h => `${(Math.floor(h * 2) / 2).toLocaleString('de-DE')} h`;
@@ -109,15 +136,15 @@ function renderPubBar() {
   const parts = [[cnt('new'), 'neu', 'neu'], [cnt('changed'), 'geändert', 'geändert'], [cnt('deleted'), 'gelöscht', 'gelöscht']].filter(x => x[0]).map(x => `${x[0]} ${x[1]}`);
   $('pubBar').className = 'pubbar' + (here.length ? ' open' : '');
   $('pubBar').innerHTML = here.length
-    ? `<div><b>${plural(here.length, 'Änderung', 'Änderungen')} im ${m} noch nicht freigegeben</b><span>${parts.join(', ')}. Mitarbeiter sehen bis zur Freigabe den alten Stand.${other ? ` In anderen Monaten: ${other}.` : ''}</span></div>
-       <button class="btn primary" id="publish">Dienstplan ${m} freigeben</button>`
-    : `<div><b>✓ Dienstplan ${m} ist freigegeben</b><span>Mitarbeiter sehen alles, was hier steht.${other ? ` In anderen Monaten gibt es noch ${plural(other, 'unveröffentlichte Änderung', 'unveröffentlichte Änderungen')}.` : ''}</span></div>`;
+    ? `<div><b>${plural(here.length, 'Änderung', 'Änderungen')} nicht freigegeben</b><span>${parts.join(', ')}${other ? ` · andere Monate: ${other}` : ''}</span></div>
+       <button class="btn primary" id="publish">Freigeben</button>`
+    : `<div><b>${m} ist freigegeben</b>${other ? `<span>Andere Monate: ${plural(other, 'Änderung', 'Änderungen')} offen</span>` : ''}</div>`;
   if (here.length) $('publish').onclick = guard(async () => {
-    if (!armed($('publish'), `Jetzt für alle sichtbar machen?`)) return;
+    if (!armed($('publish'), 'Für alle sichtbar machen?')) return;
     const r = await api('POST', '/api/publish', { from: a, to: b });
     await loadShifts();
     renderRoster();
-    toast(`${plural(r.published, 'Änderung', 'Änderungen')} freigegeben. Die Mitarbeiter sehen den Dienstplan jetzt.`);
+    toast(`${plural(r.published, 'Änderung', 'Änderungen')} freigegeben.`);
   });
 }
 
@@ -151,8 +178,8 @@ function renderRoster() {
 
   const wrap = $('rosterWrap');
   if (!employees.length) {
-    wrap.innerHTML = '<div class="none">Noch keine Mitarbeiter angelegt. <button class="linkbtn" id="goTeam">Ersten Mitarbeiter anlegen</button></div>';
-    $('goTeam').onclick = () => { showPage('team'); openEmp(null); };
+    wrap.innerHTML = '<div class="none"><button class="btn primary" id="goTeam">Ersten Mitarbeiter anlegen</button></div>';
+    $('goTeam').onclick = () => { go('team'); openEmp(null); };
     return;
   }
   const list = visibleEmps();
@@ -162,8 +189,13 @@ function renderRoster() {
     const wd = new Date(y, m, d).getDay(), k = key(y, m, d);
     meta[d] = { d, k, wd, cls: (wd === 0 || wd === 6 ? 'we' : '') + (k === today ? ' today' : '') };
   }
-  wrap.classList.toggle('glass', rosterMode === 'table');
+  wrap.classList.toggle('tablewrap', rosterMode === 'table');
+  // Beim Öffnen eines Monats zu heute springen, danach die Position behalten
+  const at = `${y}-${m}-${rosterMode}`, x = wrap.scrollLeft;
   wrap.innerHTML = rosterMode === 'list' ? rosterList(list, meta, days) : rosterTable(list, meta, days);
+  const th = wrap.querySelector('thead .today');
+  if (rosterMode === 'table') wrap.scrollLeft = wrap.dataset.at === at ? x : th ? th.offsetLeft - 300 : 0;
+  wrap.dataset.at = at;
 }
 const visibleOpen = () => {
   const lf = $('locFilter').value, [a, b] = monthRange();
@@ -189,7 +221,7 @@ function rosterTable(list, meta, days) {
   for (let d = 1; d <= days; d++) {
     const k = meta[d].k;
     h += `<td class="${meta[d].cls}">` + opens.filter(o => o.date === k).map(openChip).join('') +
-      (k >= isoDate(new Date()) ? `<button class="add" data-addopen="${k}" aria-label="Offene Schicht am ${d}. ${MONTHS[m]} anbieten">+</button>` : '') + '</td>';
+      (k >= isoDate(new Date()) ? `<button class="add" title="Offene Schicht" data-addopen="${k}" aria-label="Offene Schicht am ${d}. ${MONTHS[m]} anbieten">+</button>` : '') + '</td>';
   }
   h += `<td class="sum num"><b>${opens.length || '–'}</b><small>${opens.length ? plural(opens.filter(o => o.requests.length).length, 'mit Interessent', 'mit Interessenten') : 'keine offen'}</small></td></tr>`;
 
@@ -228,11 +260,13 @@ function rosterList(list, meta, days) {
   if (!list.length) return '<div class="none">An diesem Standort gibt es keine Mitarbeiter.</div>';
   const ids = new Set(list.map(e => e.id)), opens = visibleOpen();
   const quotas = list.map(e => [e, quota(e)]).filter(x => x[1]);
-  let h = quotas.length ? `<div class="quotas"><div class="ghead">Minijob: noch frei im ${MONTHS[view.getMonth()]}</div>${quotas.map(([e, q]) =>
-    `<div class="qrow${q.left < 0 ? ' over' : q.left < q.std ? ' warn' : ''}"><b>${esc(e.name)}</b><span class="num">${quotaText(q)}</span></div>`).join('')}</div>` : '';
-  h += '<div class="daylist">';
+  let h = quotas.length ? `<details class="quotas"><summary>Minijob: noch frei im ${MONTHS[view.getMonth()]}</summary>${quotas.map(([e, q]) =>
+    `<div class="qrow${q.left < 0 ? ' over' : q.left < q.std ? ' warn' : ''}"><b>${esc(e.name)}</b><span class="num">${quotaText(q)}</span></div>`).join('')}</details>` : '';
+  const now = isoDate(new Date()), cut = now.startsWith(meta[1].k.slice(0, 7)) && meta[1].k < now;
+  h += cut ? '<details class="fold past"><summary>Frühere Tage</summary><div class="daylist">' : '<div class="daylist">';
   for (let d = 1; d <= days; d++) {
     const { k, wd, cls } = meta[d];
+    if (cut && k === now) h += '</div></details><div class="daylist">';
     const here = shifts.filter(s => s.date === k && ids.has(s.userId)).sort(byStart);
     const planned = new Set(here.map(s => s.userId));
     const avs = list.map(e => ({ e, av: avFor(e.id, k) })).filter(x => x.av);
@@ -253,7 +287,6 @@ function rosterList(list, meta, days) {
         <span class="stime num">${s.start}–${s.end}${s.draft ? '<small>Entwurf</small>' : ''}</span>
       </button>`;
     }).join('');
-    if (!here.length && !opens.some(o => o.date === k)) h += '<p class="avline muted">Noch keine Schicht.</p>';
     if (free.length) h += `<p class="avline ok"><b>Verfügbar:</b> ${free.map(x => `<button class="linkbtn" data-add="${x.e.id}|${k}" title="${esc(x.av.note || '')}">${esc(x.e.name)}${x.av.status === 'part' ? ` (${x.av.start}–${x.av.end})` : ''}${x.av.note ? '*' : ''}</button>`).join(', ')}</p>`;
     if (no.length) h += `<p class="avline no"><b>Nicht verfügbar:</b> ${no.map(x => esc(x.e.name) + (x.av.note ? ` („${esc(x.av.note)}“)` : '')).join(', ')}</p>`;
     h += '</section>';
@@ -297,6 +330,21 @@ $('newShift').onclick = () => {
 
 /* ===== Schicht-Fenster ===== */
 let shEdit = null;
+/* Pause: Schalter blendet die beiden Felder ein und aus */
+function setBrk(p, a, b) { $(p + 'BrkStart').value = a; $(p + 'BrkEnd').value = b; $(p + 'Brk').checked = !!a; $(p + 'BrkBox').hidden = !a; }
+['s', 'o'].forEach(p => $(p + 'Brk').addEventListener('change', () => {
+  const on = $(p + 'Brk').checked;
+  if (on) { setBrk(p, D().brkStart || '12:00', D().brkEnd || '12:30'); } else setBrk(p, '', '');
+  if (p === 's') preview();
+}));
+/* Vorlagen aus den Einstellungen */
+function drawTpl(p) { $(p + 'Tpl').hidden = !me.config.templates.length; $(p + 'Tpl').innerHTML = me.config.templates.map((t, i) => `<button type="button" class="chipbtn" data-tpl="${i}">${esc(t.name)}</button>`).join(''); }
+['s', 'o'].forEach(p => $(p + 'Tpl').addEventListener('click', e => {
+  const b = e.target.closest('[data-tpl]'); if (!b) return;
+  const t = me.config.templates[b.dataset.tpl];
+  $(p + 'Start').value = t.start; $(p + 'End').value = t.end; setBrk(p, t.brkStart, t.brkEnd);
+  if (p === 's') preview();
+}));
 
 function fillAreas(e, sel) {
   const a = e.profile.areas;
@@ -319,12 +367,12 @@ function fillEmps(sel) {
 function setDefaults(e) {
   const s = e.profile.settings, av = avFor(e.id, $('sDate').value);
   $('sStart').value = s.defStart; $('sEnd').value = s.defEnd;
-  $('sBrkStart').value = s.brkStart; $('sBrkEnd').value = s.brkEnd;
+  setBrk('s', s.brkStart, s.brkEnd);
   // Teilweise verfügbar und die Standardzeit passt nicht: Zeitfenster übernehmen
   if (av && av.status === 'part' && !availFits(av, { start: s.defStart, end: s.defEnd })) {
     $('sStart').value = av.start; $('sEnd').value = av.end;
     const c = calc({ start: av.start, end: av.end, brkStart: s.brkStart, brkEnd: s.brkEnd }, s);
-    if (s.brkStart && c.brk === 0) { $('sBrkStart').value = ''; $('sBrkEnd').value = ''; }
+    if (s.brkStart && c.brk === 0) setBrk('s', '', '');
   }
 }
 function showAvail() {
@@ -347,7 +395,7 @@ function openShift(shift, empId, date) {
   fillAreas(e, shift ? shift.area : lastArea[e.id]);
   if (shift) {
     $('sStart').value = shift.start; $('sEnd').value = shift.end;
-    $('sBrkStart').value = shift.brkStart; $('sBrkEnd').value = shift.brkEnd; $('sNote').value = shift.note;
+    setBrk('s', shift.brkStart, shift.brkEnd); $('sNote').value = shift.note;
     $('sAbs').value = shift.absence || '';
   } else {
     setDefaults(e);
@@ -360,10 +408,10 @@ function openShift(shift, empId, date) {
   if (shift) $('sCancelShift').textContent = shift.absence === 'cancelled' ? 'Absage zurücknehmen' : 'Absagen';
   disarm($('sCancelShift'));
   renderOfferBox();
+  drawTpl('s');
   $('sMsg').textContent = '';
   $('scrimShift').classList.add('open');
   preview();
-  $('sStart').focus();
 }
 const closeShift = () => $('scrimShift').classList.remove('open');
 
@@ -379,13 +427,10 @@ function preview() {
   const warn = $('pvWarn');
   warn.hidden = true;
   showAvail();
-  $('sAbsNote').hidden = !ab;
   if (!e || !s.start || !s.end) { $('pvTotal').textContent = '–'; $('pvSub').textContent = 'Beginn und Ende eintragen.'; return; }
   const c = calc(s, e.profile.settings);
   $('pvTotal').textContent = eur.format(c.sum);
-  let sub = `${hm(c.paid)} bezahlt, Grundlohn ${eur.format(c.base)}, Zuschlag ${eur.format(c.bonus)}`;
-  if (ab && !ab.paid) sub = `${ab.name}: wird nicht bezahlt.`;
-  else if (ab) sub = `${ab.name}: ${sub}`;
+  let sub = ab && !ab.paid ? 'unbezahlt' : `${hm(c.paid)} · davon ${eur.format(c.bonus)} Zuschlag`;
   if (!!s.brkStart !== !!s.brkEnd) sub = 'Bitte Pause von und bis ausfüllen oder beide leeren.';
   else if (s.brkStart && s.brkEnd && c.brk === 0) sub = 'Die Pause liegt nicht in der Schichtzeit.';
   $('pvSub').textContent = sub;
@@ -396,10 +441,10 @@ function preview() {
   if (!ab && !availFits(av, s)) warns.push(av.status === 'none' ? `${e.name} hat angegeben, an diesem Tag nicht verfügbar zu sein.` : `Die Schicht liegt außerhalb der Verfügbarkeit (${av.start} bis ${av.end}).`);
   const q = quota(e, c.sum, shEdit ? shEdit.id : null, s.date.slice(0, 7));
   if (q && s.date.slice(0, 7) === monthRange()[0].slice(0, 7)) {
-    $('pvSub').textContent += ` · Danach im Monat ${eur.format(q.used)} von ${eur.format(q.limit)}, ${q.left < 0 ? eur.format(-q.left) + ' über der Grenze' : 'noch ' + eur.format(q.left) + ' frei'}.`;
+    $('pvSub').textContent += ` · Monat ${eur.format(q.used)} von ${eur.format(q.limit)}`;
     if (q.left < 0) warns.push(`Damit liegt ${e.name} über der Minijob-Grenze.`);
   }
-  if (warns.length) { warn.textContent = 'Achtung: ' + warns.join(' '); warn.hidden = false; }
+  if (warns.length) { warn.textContent = warns.join(' '); warn.hidden = false; }
 }
 ['sStart', 'sEnd', 'sBrkStart', 'sBrkEnd', 'sAbs'].forEach(id => { $(id).addEventListener('input', preview); $(id).addEventListener('change', preview); });
 $('sDate').addEventListener('change', () => { fillEmps(Number($('sEmp').value)); preview(); });
@@ -435,7 +480,6 @@ $('sDelete').onclick = guard(async () => {
   renderRoster();
   toast('Gelöscht.');
 });
-$('sCancel').onclick = closeShift;
 
 /* Absagen: gilt sofort, die Schicht bleibt sichtbar, aber ohne Lohn */
 $('sCancelShift').onclick = guard(async () => {
@@ -445,20 +489,19 @@ $('sCancelShift').onclick = guard(async () => {
   await Promise.all([loadShifts(), loadSwaps()]);
   closeShift();
   renderRoster();
-  toast(undo ? 'Absage zurückgenommen. Die Schicht gilt wieder normal.' : 'Schicht abgesagt. Der Mitarbeiter sieht das sofort, Lohn wird dafür nicht berechnet.');
+  toast(undo ? 'Absage zurückgenommen.' : 'Schicht abgesagt.');
 });
 
 /* Schichttausch: HR kann eine Schicht im Namen des Mitarbeiters anbieten */
 function renderOfferBox() {
   const s = shEdit, box = $('sOfferBox');
-  box.hidden = !s || !!s.absence || s.date < isoDate(new Date());
+  box.hidden = !s || !!s.absence || s.date < isoDate(new Date()) || s.draft === 'new' || !me.config.features.swap;
   if (box.hidden) return;
-  if (s.draft === 'new') { box.innerHTML = '<p><b>Schichttausch:</b> möglich, sobald der Dienstplan freigegeben ist.</p>'; return; }
   box.innerHTML = s.offered
-    ? `<p><b>Zum Tausch freigegeben</b>${s.offerNote ? `: „${esc(s.offerNote)}“` : ''}${s.swapTo ? `. ${esc(s.swapToName)} möchte übernehmen, siehe „Anfragen“.` : '.'}</p>
+    ? `<p><b>Zum Tausch freigegeben</b>${s.offerNote ? `: „${esc(s.offerNote)}“` : ''}${s.swapTo ? `. ${esc(s.swapToName)} möchte übernehmen.` : '.'}</p>
        <div class="row"><button type="button" class="smallbtn" data-offend>Freigabe beenden</button></div>`
-    : `<p><b>Schichttausch:</b> Schicht für Kollegen am selben Standort anbieten.</p>
-       <div class="row"><input type="text" id="sOfferNote" maxlength="200" autocomplete="off" placeholder="Nachricht (freiwillig), z. B. wird kurzfristig gebraucht"><button type="button" class="smallbtn primary" data-offer>Zum Tausch anbieten</button></div>`;
+    : `<p><b>Kollegen anbieten</b></p>
+       <div class="row"><input type="text" id="sOfferNote" maxlength="200" autocomplete="off" placeholder="Nachricht (freiwillig)" aria-label="Nachricht"><button type="button" class="smallbtn primary" data-offer>Anbieten</button></div>`;
 }
 $('sOfferBox').addEventListener('click', guard(async ev => {
   const on = ev.target.closest('[data-offer]'), off = ev.target.closest('[data-offend]');
@@ -476,31 +519,20 @@ $('sOfferBox').addEventListener('click', guard(async ev => {
 
 /* ===== Schichttausch ===== */
 const when = at => new Date(at.replace(' ', 'T') + 'Z').toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
-const LV = { vacation: 'Urlaub', unpaid: 'Unbezahltes Frei' };
-const lvRange = l => l.from === l.to ? shortDate(l.from) : `${shortDate(l.from)} bis ${shortDate(l.to)}`;
+const LV = { vacation: 'Urlaub', unpaid: 'Unbezahltes Frei', sick: 'Krankmeldung' };
+const LVC = { vacation: 'abs-vacation', unpaid: 'abs-unpaid', sick: 'abs-sick' };
+const lvRange = l => l.from === l.to ? shortDate(l.from) : `${shortDate(l.from)} – ${shortDate(l.to)}`;
+const reqCard = (title, side, lines, acts) => `<div class="offer"><div class="otop"><div class="oinfo"><b>${title}</b>${lines.filter(Boolean).map(x => `<span>${x}</span>`).join('')}</div>${side}</div>${acts ? `<div class="obtn">${acts}</div>` : ''}</div>`;
+const groupOr = (list, none) => list.length ? `<div class="group">${list.join('')}</div>` : `<div class="none">${none}</div>`;
+const doneBox = (t, list) => list.length ? `<details class="fold done"><summary>${t}</summary><div class="group">${list.join('')}</div></details>` : '';
 function renderLeaves() {
-  $('lvPending').innerHTML = leaves.pending.length
-    ? `<table class="tbl"><thead><tr><th>Mitarbeiter</th><th>Art</th><th>Zeitraum</th><th>Bemerkung</th><th>Antwort (freiwillig)</th><th></th></tr></thead><tbody>` +
-      leaves.pending.map(l => `<tr>
-        <td data-label="Mitarbeiter"><b>${esc(l.name)}</b></td>
-        <td data-label="Art"><span class="tag ${l.type === 'vacation' ? 'abs-vacation' : 'abs-unpaid'}">${LV[l.type]}</span></td>
-        <td data-label="Zeitraum" class="num">${lvRange(l)}<small class="muted" style="display:block">${plural(l.days, 'Tag', 'Tage')}${l.shifts ? `, ${plural(l.shifts, 'Schicht', 'Schichten')} betroffen` : ', keine Schicht eingetragen'}</small></td>
-        <td data-label="Bemerkung" class="wrap">${esc(l.note || '–')}</td>
-        <td data-label="Antwort"><input type="text" class="lvnote" data-lvnote="${l.id}" maxlength="300" placeholder="z. B. Gute Erholung"></td>
-        <td><div class="acts"><button class="smallbtn" data-lvno="${l.id}">Ablehnen</button><button class="smallbtn primary" data-lvok="${l.id}">Genehmigen</button></div></td>
-      </tr>`).join('') + '</tbody></table>'
-    : '<div class="none">Keine offenen Anträge.</div>';
-  const st = { approved: ['Genehmigt', 'ok'], rejected: ['Abgelehnt', 'wait'] };
-  $('lvDone').innerHTML = leaves.decided.length
-    ? `<table class="tbl"><thead><tr><th>Mitarbeiter</th><th>Art</th><th>Zeitraum</th><th>Entscheidung</th><th>Antwort</th></tr></thead><tbody>` +
-      leaves.decided.map(l => `<tr>
-        <td data-label="Mitarbeiter">${esc(l.name)}</td>
-        <td data-label="Art">${LV[l.type]}</td>
-        <td data-label="Zeitraum" class="num">${lvRange(l)}</td>
-        <td data-label="Entscheidung"><span class="pill ${st[l.status][1]}">${st[l.status][0]}</span> <small class="muted">${esc(l.decidedBy)}${l.decidedAt ? ', ' + when(l.decidedAt) : ''}</small></td>
-        <td data-label="Antwort" class="wrap">${esc(l.hrNote || '–')}</td>
-      </tr>`).join('') + '</tbody></table>'
-    : '<div class="none">Noch keine entschiedenen Anträge.</div>';
+  $('lvPending').innerHTML = groupOr(leaves.pending.map(l => reqCard(esc(l.name), `<span class="tag ${LVC[l.type]}">${LV[l.type]}</span>`,
+    [`<span class="num">${lvRange(l)} · ${plural(l.days, 'Tag', 'Tage')}</span>`, l.shifts ? `${plural(l.shifts, 'Schicht', 'Schichten')} betroffen` : '', l.note ? `„${esc(l.note)}“` : ''],
+    `<input type="text" class="lvnote" data-lvnote="${l.id}" maxlength="300" placeholder="Antwort (freiwillig)" aria-label="Antwort">` + (l.type === 'sick'
+      ? `<button class="smallbtn" data-lvno="${l.id}">Ablehnen</button><button class="smallbtn" data-lvok="${l.id}" data-abs="sick">Unbezahlt</button><button class="smallbtn primary" data-lvok="${l.id}" data-abs="sickcert">Bezahlt krank</button>`
+      : `<button class="smallbtn" data-lvno="${l.id}">Ablehnen</button><button class="smallbtn primary" data-lvok="${l.id}">Genehmigen</button>`))), 'Keine offenen Anträge');
+  $('lvDone').innerHTML = doneBox('Entschieden', leaves.decided.map(l => reqCard(esc(l.name), `<span class="pill ${l.status === 'approved' ? 'ok' : 'no'}">${l.status === 'approved' ? 'Genehmigt' : 'Abgelehnt'}</span>`,
+    [`${LV[l.type]} · <span class="num" style="display:inline">${lvRange(l)}</span>`, `${esc(l.decidedBy)}${l.decidedAt ? ', ' + when(l.decidedAt) : ''}`, l.hrNote ? `„${esc(l.hrNote)}“` : ''])));
 }
 $('lvPending').addEventListener('click', guard(async ev => {
   const b = ev.target.closest('[data-lvok], [data-lvno]');
@@ -510,8 +542,8 @@ $('lvPending').addEventListener('click', guard(async ev => {
   const note = ($('lvPending').querySelector(`[data-lvnote="${id}"]`) || {}).value || '';
   b.disabled = true;
   try {
-    const r = await api('POST', `/api/leave/${id}/${ok ? 'approve' : 'reject'}`, { note: note.trim() });
-    toast(ok ? `Genehmigt.${r.shifts ? ` ${plural(r.shifts, 'Schicht wurde', 'Schichten wurden')} umgewandelt.` : ''}` : 'Antrag abgelehnt.');
+    const r = await api('POST', `/api/leave/${id}/${ok ? 'approve' : 'reject'}`, { note: note.trim(), absence: b.dataset.abs });
+    toast(ok ? `Genehmigt.${r.shifts ? ` ${plural(r.shifts, 'Schicht', 'Schichten')} angepasst.` : ''}` : 'Antrag abgelehnt.');
   } finally {
     await Promise.all([loadShifts(), loadSwaps()]);
     renderSwap();
@@ -520,60 +552,16 @@ $('lvPending').addEventListener('click', guard(async ev => {
 
 function renderSwap() {
   renderLeaves();
-  $('swPending').innerHTML = swaps.pending.length
-    ? `<table class="tbl"><thead><tr><th>Datum</th><th>Zeit</th><th>Gibt ab</th><th>Übernimmt</th><th>Nachricht</th><th></th></tr></thead><tbody>` +
-      swaps.pending.map(o => {
-        const av = avFor(o.swapTo, o.date);
-        const busy = shifts.some(s => s.userId === o.swapTo && s.date === o.date);
-        return `<tr>
-        <td data-label="Datum">${shortDate(o.date)}</td>
-        <td data-label="Zeit" class="num">${o.start} bis ${o.end}</td>
-        <td data-label="Gibt ab">${esc(o.fromName)}</td>
-        <td data-label="Übernimmt"><b>${esc(o.swapToName)}</b>${av && !availFits(av, o) ? '<small class="warnmini">laut Angabe nicht verfügbar</small>' : ''}${busy ? '<small class="warnmini">hat an dem Tag schon einen Eintrag</small>' : ''}</td>
-        <td data-label="Nachricht" class="wrap">${esc(o.offerNote || '–')}</td>
-        <td><div class="acts"><button class="smallbtn" data-reject="${o.id}">Ablehnen</button><button class="smallbtn primary" data-approve="${o.id}">Bestätigen</button></div></td>
-      </tr>`;
-      }).join('') + '</tbody></table>'
-    : '<div class="none">Keine offenen Tauschanfragen.</div>';
-  $('opList').innerHTML = openShifts.length
-    ? `<table class="tbl"><thead><tr><th>Datum</th><th>Zeit</th><th>Standort</th><th>Abteilung</th><th>Gemeldet</th><th></th></tr></thead><tbody>` +
-      openShifts.map(o => `<tr>
-        <td data-label="Datum">${shortDate(o.date)}</td>
-        <td data-label="Zeit" class="num">${o.start} bis ${o.end}</td>
-        <td data-label="Standort">${esc(o.location || 'Alle')}</td>
-        <td data-label="Abteilung">${o.areaName ? tag({ name: o.areaName, c: o.areaColor }) : '–'}</td>
-        <td data-label="Gemeldet" class="wrap">${o.requests.length ? `<b>${o.requests.map(r => esc(r.name)).join(', ')}</b>` : '<span class="muted">noch niemand</span>'}</td>
-        <td><div class="acts"><button class="smallbtn${o.requests.length ? ' primary' : ''}" data-opview="${o.id}">${o.requests.length ? 'Zuteilen' : 'Bearbeiten'}</button></div></td>
-      </tr>`).join('') + '</tbody></table>'
-    : '<div class="none">Gerade ist keine offene Schicht angeboten.</div>';
-  const reqs = employees.filter(e => e.personalReq);
-  $('pdRequests').innerHTML = reqs.length
-    ? reqs.map(e => `<div class="pdreq">
-        <div class="pdhead"><b>${esc(e.name)}</b><span class="muted">beantragt ${e.personalReqAt ? when(e.personalReqAt) : ''}</span></div>
-        <dl class="kv">${diffRows(e)}</dl>
-        <div class="acts"><button class="smallbtn" data-pdno="${e.id}">Ablehnen</button><button class="smallbtn primary" data-pdok="${e.id}">Übernehmen</button></div>
-      </div>`).join('')
-    : '<div class="none">Keine offenen Änderungsanträge.</div>';
-  $('swOpen').innerHTML = swaps.open.length
-    ? `<table class="tbl"><thead><tr><th>Datum</th><th>Zeit</th><th>Mitarbeiter</th><th>Nachricht</th><th></th></tr></thead><tbody>` +
-      swaps.open.map(o => `<tr>
-        <td data-label="Datum">${shortDate(o.date)}</td>
-        <td data-label="Zeit" class="num">${o.start} bis ${o.end}</td>
-        <td data-label="Mitarbeiter"><b>${esc(o.fromName)}</b></td>
-        <td data-label="Nachricht" class="wrap">${esc(o.offerNote || '–')}</td>
-        <td><div class="acts"><button class="smallbtn" data-withdraw="${o.id}">Freigabe beenden</button></div></td>
-      </tr>`).join('') + '</tbody></table>'
-    : '<div class="none">Gerade ist keine Schicht zum Tausch freigegeben.</div>';
-  $('swDone').innerHTML = swaps.done.length
-    ? `<table class="tbl"><thead><tr><th>Schicht</th><th>Zeit</th><th>Abgegeben von</th><th>Übernommen von</th><th>Bestätigt</th></tr></thead><tbody>` +
-      swaps.done.map(w => `<tr>
-        <td data-label="Schicht">${shortDate(w.date)}</td>
-        <td data-label="Zeit" class="num">${w.start} bis ${w.end}</td>
-        <td data-label="Abgegeben von">${esc(w.fromName)}</td>
-        <td data-label="Übernommen von"><b>${esc(w.toName)}</b></td>
-        <td data-label="Bestätigt" class="num muted">${when(w.at)}${w.byName ? ' von ' + esc(w.byName) : ''}</td>
-      </tr>`).join('') + '</tbody></table>'
-    : '<div class="none">Bisher wurde keine Schicht getauscht.</div>';
+  const when2 = o => `${shortDate(o.date)} · <span class="num" style="display:inline">${o.start} – ${o.end}</span>`;
+  const warnFor = (id, o) => { const av = avFor(id, o.date); return [av && !availFits(av, o) ? '<em class="warnmini">Nicht verfügbar gemeldet</em>' : '', shifts.some(s => s.userId === id && s.date === o.date) ? '<em class="warnmini">Hat an dem Tag schon einen Eintrag</em>' : '']; };
+  $('swPending').innerHTML = groupOr(swaps.pending.map(o => reqCard(`${esc(o.fromName)} → ${esc(o.swapToName)}`, '', [when2(o), o.offerNote ? `„${esc(o.offerNote)}“` : '', ...warnFor(o.swapTo, o)],
+    `<button class="smallbtn" data-reject="${o.id}">Ablehnen</button><button class="smallbtn primary" data-approve="${o.id}">Bestätigen</button>`)), 'Keine Tauschanfragen');
+  $('opList').innerHTML = groupOr(openShifts.map(o => reqCard(when2(o), `<button class="smallbtn${o.requests.length ? ' primary' : ''}" data-opview="${o.id}">${o.requests.length ? 'Zuteilen' : 'Bearbeiten'}</button>`,
+    [esc([o.areaName, o.location || 'Alle Standorte'].filter(Boolean).join(' · ')), o.requests.length ? `Gemeldet: ${o.requests.map(r => esc(r.name)).join(', ')}` : ''])), 'Keine offenen Schichten');
+  $('pdRequests').innerHTML = groupOr(employees.filter(e => e.personalReq).map(e => `<div class="offer"><div class="otop"><div class="oinfo"><b>${esc(e.name)}</b></div><span class="muted small">${e.personalReqAt ? when(e.personalReqAt) : ''}</span></div><dl class="kv">${diffRows(e)}</dl>
+    <div class="obtn"><button class="smallbtn" data-pdno="${e.id}">Ablehnen</button><button class="smallbtn primary" data-pdok="${e.id}">Übernehmen</button></div></div>`), 'Keine Datenänderungen');
+  $('swOpen').innerHTML = swaps.open.length ? '<h2>Sucht Vertretung</h2>' + groupOr(swaps.open.map(o => reqCard(esc(o.fromName), `<button class="smallbtn" data-withdraw="${o.id}">Beenden</button>`, [when2(o), o.offerNote ? `„${esc(o.offerNote)}“` : '']))) : '';
+  $('swDone').innerHTML = doneBox('Zuletzt getauscht', swaps.done.map(w => reqCard(`${esc(w.fromName)} → ${esc(w.toName)}`, '', [when2(w), `${when(w.at)}${w.byName ? ', ' + esc(w.byName) : ''}`])));
 }
 $('swPending').addEventListener('click', guard(async ev => {
   const b = ev.target.closest('[data-approve], [data-reject]');
@@ -602,18 +590,18 @@ $('newOpen').onclick = () => {
 /* ===== Offene Schicht: anbieten, bearbeiten, zuteilen ===== */
 let opEdit = null;
 function openOpen(o, date) {
-  if (!o && !settings.departments.length) return toast('Bitte zuerst unter „Einstellungen“ eine Abteilung anlegen.');
+  if (!o && !settings.departments.length) return toast('Bitte zuerst eine Abteilung anlegen.');
   opEdit = o;
   const locs = settings.locations.map(l => l.name);
   $('oLoc').innerHTML = '<option value="">Alle Standorte</option>' + locs.map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('');
   $('oArea').innerHTML = settings.departments.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
-  $('opTitle').textContent = o ? 'Offene Schicht' : 'Offene Schicht anbieten';
+  $('opTitle').textContent = o ? 'Offene Schicht' : 'Neue offene Schicht';
   $('oDate').value = o ? o.date : date || isoDate(new Date());
   $('oDate').min = isoDate(new Date());
   $('oLoc').value = o ? o.location : locs.includes($('locFilter').value) ? $('locFilter').value : '';
   $('oArea').value = o && settings.departments.some(d => d.id === o.area) ? o.area : settings.departments[0].id;
-  $('oStart').value = o ? o.start : DEFAULTS.defStart; $('oEnd').value = o ? o.end : DEFAULTS.defEnd;
-  $('oBrkStart').value = o ? o.brkStart : DEFAULTS.brkStart; $('oBrkEnd').value = o ? o.brkEnd : DEFAULTS.brkEnd;
+  $('oStart').value = o ? o.start : D().defStart; $('oEnd').value = o ? o.end : D().defEnd;
+  setBrk('o', o ? o.brkStart : D().brkStart, o ? o.brkEnd : D().brkEnd); drawTpl('o');
   $('oNote').value = o ? o.note : '';
   $('oSave').textContent = o ? 'Speichern' : 'Anbieten';
   $('oDelete').hidden = !o;
@@ -621,7 +609,6 @@ function openOpen(o, date) {
   $('oMsg').textContent = '';
   renderApplicants();
   $('scrimOpen').classList.add('open');
-  $('oDate').focus();
 }
 const closeOpen = () => $('scrimOpen').classList.remove('open');
 function renderApplicants() {
@@ -630,17 +617,17 @@ function renderApplicants() {
   if (!o) return;
   const sameMonth = o.date.slice(0, 7) === monthRange()[0].slice(0, 7);
   box.innerHTML = !o.requests.length
-    ? '<p><b>Noch niemand hat sich gemeldet.</b> Die Schicht wird den passenden Mitarbeitern unter „Schichttausch“ angezeigt.</p>'
+    ? '<p>Noch keine Meldungen</p>'
     : `<p><b>${plural(o.requests.length, 'Mitarbeiter hat', 'Mitarbeiter haben')} sich gemeldet:</b></p><div class="applist">${o.requests.map(r => {
       const e = empById(r.userId), warns = [];
       if (e && sameMonth) {
         const av = avFor(e.id, o.date);
-        if (av && !availFits(av, o)) warns.push('laut Angabe nicht verfügbar');
+        if (av && !availFits(av, o)) warns.push('nicht verfügbar gemeldet');
         if (shifts.some(x => x.userId === e.id && x.date === o.date)) warns.push('hat an dem Tag schon einen Eintrag');
         const q = quota(e, calc(o, e.profile.settings).sum, null, o.date.slice(0, 7));
         if (q) warns.push(q.left < 0 ? `danach ${eur.format(-q.left)} über der Minijob-Grenze` : `danach noch ${eur.format(q.left)} bis zur Grenze`);
       }
-      return `<div class="app"><span><b>${esc(r.name)}</b><small class="muted">gemeldet ${when(r.at)}</small>${warns.map(w => `<small class="warnmini">${esc(w)}</small>`).join('')}</span><button type="button" class="smallbtn primary" data-assign="${r.userId}">Zuteilen</button></div>`;
+      return `<div class="cand"><span><b>${esc(r.name)}</b><small class="muted">gemeldet ${when(r.at)}</small>${warns.map(w => `<small class="${w.startsWith('danach noch') ? 'muted' : 'warnmini'}">${esc(w)}</small>`).join('')}</span><button type="button" class="smallbtn primary" data-assign="${r.userId}">Zuteilen</button></div>`;
     }).join('')}</div>`;
 }
 $('opReqs').addEventListener('click', guard(async ev => {
@@ -650,7 +637,7 @@ $('opReqs').addEventListener('click', guard(async ev => {
   try {
     await api('POST', `/api/open-shifts/${opEdit.id}/assign`, { userId: Number(b.dataset.assign) });
     closeOpen();
-    toast('Zugeteilt. Die Schicht ist jetzt fest eingetragen und für den Mitarbeiter sichtbar.');
+    toast('Zugeteilt.');
   } finally {
     await Promise.all([loadShifts(), loadSwaps()]);
     render();
@@ -666,7 +653,7 @@ $('openForm').addEventListener('submit', async ev => {
     closeOpen();
     await loadSwaps();
     render();
-    toast(opEdit ? 'Gespeichert.' : 'Offene Schicht angeboten. Passende Mitarbeiter sehen sie jetzt.');
+    toast(opEdit ? 'Gespeichert.' : 'Offene Schicht angeboten.');
   } catch (err) { $('oMsg').textContent = err.message; }
 });
 $('oDelete').onclick = guard(async () => {
@@ -677,7 +664,6 @@ $('oDelete').onclick = guard(async () => {
   render();
   toast('Offene Schicht gelöscht.');
 });
-$('oCancel').onclick = closeOpen;
 
 $('pdRequests').addEventListener('click', guard(async ev => {
   const b = ev.target.closest('[data-pdok], [data-pdno]');
@@ -698,22 +684,14 @@ $('swOpen').addEventListener('click', guard(async ev => {
 
 /* ===== Mitarbeiter ===== */
 function renderTeam() {
-  const w = $('teamTable');
-  if (!employees.length) { w.innerHTML = '<div class="none">Noch keine Mitarbeiter. Lege den ersten Mitarbeiter an; danach bekommst du die Zugangsdaten zum Weitergeben.</div>'; return; }
-  w.innerHTML = `<table class="tbl"><thead><tr><th>Name</th><th>Benutzername</th><th>Beschäftigung</th><th>Standort</th><th>Telefon</th><th class="r">Stundenlohn</th><th>Zugang</th></tr></thead><tbody>` +
-    employees.map(e => `<tr data-emp="${e.id}">
-      <td data-label="Name"><button class="ename" data-emp="${e.id}">${esc(e.name)}</button></td>
-      <td data-label="Benutzername">${esc(e.username)}</td>
-      <td data-label="Beschäftigung">${kindName(e.profile.kind)}</td>
-      <td data-label="Standort">${esc(e.profile.location || '–')}</td>
-      <td data-label="Telefon">${esc((e.personal && e.personal.phone) || '–')}</td>
-      <td data-label="Stundenlohn" class="r num">${eur.format(e.profile.settings.wage)}</td>
-      <td data-label="Zugang">${e.mustChange ? '<span class="pill wait">Startpasswort aktiv</span>' : '<span class="pill ok">Eingerichtet</span>'}</td>
-    </tr>`).join('') + '</tbody></table>';
+  const q = $('teamSearch').value.trim().toLowerCase(), list = employees.filter(e => !q || `${e.name} ${e.username} ${e.profile.location}`.toLowerCase().includes(q));
+  $('teamSearch').hidden = employees.length < 6;
+  $('teamTable').innerHTML = list.length ? `<div class="group">${list.map(e => `<button class="row" data-emp="${e.id}"><span class="avatar s">${esc(initials(e.name))}</span><span class="rl"><b>${esc(e.name)}</b><small>${[kindName(e.profile.kind), e.profile.location].filter(Boolean).map(esc).join(' · ')}</small></span>${e.personalReq ? '<span class="pill wait">Datenänderung</span>' : e.mustChange ? '<span class="pill">Startpasswort</span>' : ''}<span class="rv num">${eur.format(e.profile.settings.wage)}</span>${chev}</button>`).join('')}</div>` : `<div class="none">${q ? 'Nichts gefunden' : 'Noch keine Mitarbeiter'}</div>`;
 }
+$('teamSearch').addEventListener('input', renderTeam);
 $('teamTable').addEventListener('click', e => {
-  const row = e.target.closest('[data-emp]');
-  if (row) openEmp(empById(Number(row.dataset.emp)));
+  const b = e.target.closest('[data-emp]');
+  if (b) openEmp(empById(Number(b.dataset.emp)));
 });
 $('teamAdd').onclick = () => openEmp(null);
 
@@ -722,25 +700,24 @@ let eEdit = null, eAreas = [], userTouched = false;
 /* Abteilungen zum Ankreuzen, aus den zentralen Einstellungen */
 function renderAreas() {
   $('eAreas').innerHTML = settings.departments.map(d => {
-    const c = col(d), on = eAreas.includes(d.id);
-    return `<label class="dchip${on ? ' on' : ''}" style="--bg:${c.bg};--fg:${c.fg}"><input type="checkbox" value="${esc(d.id)}"${on ? ' checked' : ''}>${esc(d.name)}</label>`;
+    return `<button type="button" class="chipbtn" data-area="${esc(d.id)}" aria-pressed="${eAreas.includes(d.id)}">${esc(d.name)}</button>`;
   }).join('');
 }
-$('eAreas').addEventListener('change', e => {
-  const v = e.target.value;
-  eAreas = e.target.checked ? [...eAreas, v] : eAreas.filter(x => x !== v);
-  e.target.closest('.dchip').classList.toggle('on', e.target.checked);
+$('eAreas').addEventListener('click', e => {
+  const b = e.target.closest('[data-area]');
+  if (!b) return;
+  const v = b.dataset.area;
+  eAreas = eAreas.includes(v) ? eAreas.filter(x => x !== v) : [...eAreas, v];
+  renderAreas();
 });
 $('eKind').onchange = () => { $('eLimitWrap').hidden = $('eKind').value !== 'minijob'; };
 $('eName').addEventListener('input', () => { if (!eEdit && !userTouched) $('eUser').value = slug($('eName').value); });
 $('eUser').addEventListener('input', () => { userTouched = true; });
 
-const DEFAULTS = { wage: 14, pct: 15, from: '00:00', to: '06:00', limit: 603, brkStart: '22:00', brkEnd: '22:45', defStart: '18:45', defEnd: '01:25' };
-
 function openEmp(e) {
   eEdit = e; userTouched = false;
   const lf = $('locFilter').value;
-  const p = e ? e.profile : { kind: 'minijob', location: lf, settings: DEFAULTS, areas: settings.departments.slice(0, 1) };
+  const p = e ? e.profile : { kind: 'minijob', location: lf, settings: D(), areas: settings.departments.slice(0, 1) };
   const s = p.settings;
   eAreas = p.areas.map(a => a.id).filter(id => settings.departments.some(d => d.id === id));
   $('eTitle').textContent = e ? 'Mitarbeiter bearbeiten' : 'Mitarbeiter anlegen';
@@ -751,19 +728,16 @@ function openEmp(e) {
   $('eWage').value = s.wage; $('ePct').value = s.pct; $('eFrom').value = s.from; $('eTo').value = s.to; $('eLimit').value = s.limit;
   $('eDefStart').value = s.defStart; $('eDefEnd').value = s.defEnd; $('eBrkStart').value = s.brkStart; $('eBrkEnd').value = s.brkEnd;
   $('eLimitWrap').hidden = p.kind !== 'minijob';
-  const locs = [...new Set(employees.map(x => x.profile.location).filter(Boolean))];
   $('eAccess').hidden = !e;
   fillPersonal(e ? e.personal : {});
   showPdReq(e);
-  if (e) $('eStatus').textContent = e.mustChange
-    ? 'Das Startpasswort wurde noch nicht durch ein eigenes ersetzt.'
-    : 'Der Mitarbeiter hat ein eigenes Passwort. Hat er es vergessen, erzeuge ein neues Startpasswort.';
+  document.querySelectorAll('#empForm details').forEach(d => { d.open = !e && d.id === 'fWage'; });
   $('eDelete').hidden = !e;
   disarm($('eDelete')); disarm($('eReset'));
   $('eMsg').textContent = '';
   renderAreas();
   $('scrimEmp').classList.add('open');
-  $('eName').focus();
+  if (!e) $('eName').focus();
 }
 const closeEmp = () => $('scrimEmp').classList.remove('open');
 
@@ -811,7 +785,7 @@ $('empForm').addEventListener('submit', async ev => {
   const name = $('eName').value.trim(), username = $('eUser').value.trim();
   if (!name) return msg('Bitte einen Namen eintragen.');
   if (!username) return msg('Bitte einen Benutzernamen festlegen.');
-  if (!eAreas.length) return msg('Bitte mindestens eine Abteilung ankreuzen.');
+  if (!eAreas.length) return msg('Bitte mindestens eine Abteilung wählen.');
   const brkStart = $('eBrkStart').value, brkEnd = $('eBrkEnd').value;
   if (!!brkStart !== !!brkEnd) return msg('Standard-Pause: bitte von und bis ausfüllen oder beide leeren.');
   const body = {
@@ -819,9 +793,9 @@ $('empForm').addEventListener('submit', async ev => {
     profile: {
       kind: $('eKind').value, location: $('eLoc').value.trim(),
       settings: {
-        wage: numVal('eWage', DEFAULTS.wage), pct: numVal('ePct', DEFAULTS.pct),
-        from: $('eFrom').value || DEFAULTS.from, to: $('eTo').value || DEFAULTS.to, limit: numVal('eLimit', DEFAULTS.limit),
-        brkStart, brkEnd, defStart: $('eDefStart').value || DEFAULTS.defStart, defEnd: $('eDefEnd').value || DEFAULTS.defEnd
+        wage: numVal('eWage', D().wage), pct: numVal('ePct', D().pct),
+        from: $('eFrom').value || D().from, to: $('eTo').value || D().to, limit: numVal('eLimit', D().limit),
+        brkStart, brkEnd, defStart: $('eDefStart').value || D().defStart, defEnd: $('eDefEnd').value || D().defEnd
       },
       areas: settings.departments.filter(d => eAreas.includes(d.id)).map(d => ({ id: d.id, name: d.name, c: d.c }))
     },
@@ -851,86 +825,13 @@ $('eDelete').onclick = guard(async () => {
   toast('Mitarbeiter gelöscht.');
 });
 $('eReset').onclick = guard(async () => {
-  if (!armed($('eReset'), 'Altes Passwort ungültig machen?')) return;
+  if (!armed($('eReset'), 'Wirklich zurücksetzen?')) return;
   const r = await api('POST', `/api/employees/${eEdit.id}/password`);
   closeEmp();
   showCreds([{ name: eEdit.name, username: eEdit.username, password: r.password }]);
   await loadEmployees();
   render();
 });
-$('eCancel').onclick = closeEmp;
-
-/* ===== HR-Zugänge ===== */
-function renderAccess() {
-  $('hrTable').innerHTML = `<table class="tbl"><thead><tr><th>Name</th><th>Benutzername</th><th>Zugang</th><th></th></tr></thead><tbody>` +
-    hrUsers.map(u => `<tr>
-      <td><b>${esc(u.name)}</b></td>
-      <td>${esc(u.username)}</td>
-      <td>${u.mustChange ? '<span class="pill wait">Startpasswort aktiv</span>' : '<span class="pill ok">Eingerichtet</span>'}</td>
-      <td>${u.id === me.id ? '<div class="acts muted">Das bist du</div>' : `<div class="acts">
-        <button class="smallbtn" data-reset="${u.id}">Neues Startpasswort</button>
-        <button class="smallbtn" data-del="${u.id}">Entfernen</button></div>`}</td>
-    </tr>`).join('') + '</tbody></table>';
-}
-$('hrTable').addEventListener('click', guard(async ev => {
-  const b = ev.target.closest('button[data-reset], button[data-del]');
-  if (!b || !armed(b, 'Wirklich?')) return;
-  const u = hrUsers.find(x => x.id === Number(b.dataset.reset || b.dataset.del));
-  if (b.dataset.reset) {
-    const r = await api('POST', `/api/hr-users/${u.id}/password`);
-    showCreds([{ name: u.name, username: u.username, password: r.password }]);
-  } else {
-    await api('DELETE', `/api/hr-users/${u.id}`);
-    toast('Zugang entfernt.');
-  }
-  await loadHr();
-  renderAccess();
-}));
-$('hrAddForm').addEventListener('submit', async ev => {
-  ev.preventDefault();
-  const f = ev.target.elements, msg = $('hrAddMsg');
-  msg.textContent = '';
-  try {
-    const r = await api('POST', '/api/hr-users', { name: f.name.value.trim(), username: f.username.value.trim() });
-    ev.target.reset();
-    showCreds([{ name: r.user.name, username: r.user.username, password: r.password }]);
-    await loadHr();
-    renderAccess();
-  } catch (err) { msg.textContent = err.message; }
-});
-bindPwForm($('pwForm'), $('pwMsg'));
-
-/* ===== Daten ===== */
-$('impFile').onchange = () => {
-  const f = $('impFile').files[0];
-  if (!f) return;
-  const r = new FileReader();
-  r.onload = () => { $('impText').value = String(r.result); $('impMsg').textContent = ''; };
-  r.readAsText(f);
-};
-$('impGo').onclick = async () => {
-  const msg = $('impMsg');
-  msg.classList.remove('ok');
-  let d;
-  try { d = JSON.parse($('impText').value.trim()); } catch (e) { msg.textContent = 'Der Text ist keine gültige Sicherung.'; return; }
-  if (d && d.profiles) { msg.textContent = 'Das ist eine Sicherung aus einer sehr alten Version. Übernimm sie zuerst in der Einzeldatei und kopiere dann deren Sicherung hierher.'; return; }
-  if (!d || !Array.isArray(d.employees) || !d.employees.length) { msg.textContent = 'In diesem Text wurden keine Mitarbeiter gefunden.'; return; }
-  $('impGo').disabled = true;
-  msg.textContent = 'Wird übernommen …';
-  try {
-    const r = await api('POST', '/api/import', { employees: d.employees });
-    const n = r.created.reduce((x, c) => x + c.shifts, 0);
-    msg.classList.add('ok');
-    msg.textContent = `${plural(r.created.length, 'Mitarbeiter', 'Mitarbeiter')} mit ${plural(n, 'Schicht', 'Schichten')} übernommen.`;
-    $('impText').value = ''; $('impFile').value = '';
-    await Promise.all([loadEmployees(), loadShifts()]);
-    if (r.created.length) showCreds(r.created);
-  } catch (err) {
-    msg.textContent = err.message;
-  } finally {
-    $('impGo').disabled = false;
-  }
-};
 
 /* ===== Zugangsdaten ===== */
 function showCreds(list) {
@@ -938,7 +839,6 @@ function showCreds(list) {
   $('crText').textContent = `Adresse: ${location.origin}\n\n` +
     list.map(x => `${x.name}\nBenutzername: ${x.username}\nStartpasswort: ${x.password}`).join('\n\n');
   $('scrimCred').classList.add('open');
-  $('crCopy').focus();
 }
 $('crCopy').onclick = async () => {
   try {
@@ -952,16 +852,17 @@ $('crCopy').onclick = async () => {
 };
 $('crDone').onclick = () => { $('scrimCred').classList.remove('open'); $('crText').textContent = ''; };
 
+document.querySelectorAll('[data-x]').forEach(b => { b.innerHTML = icon('x'); b.onclick = () => b.closest('.scrim').classList.remove('open'); });
+$('prev').innerHTML = icon('back'); $('next').innerHTML = icon('chev');
 /* Fenster schließen: Hintergrund oder Escape (Zugangsdaten nur über „Fertig“) */
-['scrimShift', 'scrimEmp', 'scrimOpen'].forEach(id => $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).classList.remove('open'); }));
+['scrimShift', 'scrimEmp', 'scrimOpen'].forEach(id => $(id).addEventListener('mousedown', e => { if (e.target === $(id)) $(id).classList.remove('open'); }));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeShift(); closeEmp(); closeOpen(); } });
 
-$('logout').onclick = logout;
 window.addEventListener('hashchange', () => showPage(location.hash.slice(1)));
 
 /* Neue Verfügbarkeiten und Tausche holen, wenn die Seite wieder sichtbar wird */
 document.addEventListener('visibilitychange', guard(async () => {
-  if (document.hidden || !me || document.querySelector('.scrim.open')) return;
+  if (document.hidden || !me || document.querySelector('.scrim.open') || page === 'settings' || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
   await Promise.all([loadEmployees(), loadShifts()]);
   await loadSwaps();
   render();
@@ -971,141 +872,55 @@ document.addEventListener('visibilitychange', guard(async () => {
   try {
     me = await api('GET', '/api/me');
     if (me.role !== 'hr' || me.mustChange) { location.href = '/'; return; }
-    $('meName').textContent = me.name;
+    Theme.accent(me.config.accent); $('brandName').textContent = me.config.name; $('meAv').textContent = initials(me.name);
     await Promise.all([loadEmployees(), loadShifts(), loadHr(), loadSettings()]);
     await loadSwaps();
     showPage(location.hash.slice(1));
+    Tickets.badge();
   } catch (e) { toast(e.message); }
 })();
 
 /* ===== Mitteilungen ===== */
-let nEdit = null;
 async function loadNotices() { notices = await api('GET', '/api/notices'); }
-const dShow = d => d ? d.split('-').reverse().join('.') : '';
 function renderNotices() {
-  const locs = settings.locations.map(l => l.name);
-  const cur = $('nLoc').value;
-  $('nLoc').innerHTML = '<option value="">Alle Mitarbeiter</option>' + locs.map(l => `<option value="${esc(l)}">Standort ${esc(l)}</option>`).join('');
-  $('nLoc').value = cur && locs.includes(cur) ? cur : '';
   const today = isoDate(new Date());
   $('nList').innerHTML = notices.length ? notices.map(n => {
-    const state = n.ends && n.ends < today ? 'abgelaufen' : n.starts && n.starts > today ? `ab ${dShow(n.starts)}` : 'wird angezeigt';
-    return `<article class="group ncard ${n.level}">
-      <div class="nhead"><b>${n.pinned ? '📌 ' : ''}${esc(n.title)}</b><span class="pills">${n.pinned ? '<span class="pill pin">Angepinnt</span>' : ''}<span class="pill ${state === 'wird angezeigt' ? 'ok' : 'wait'}">${state}</span></span></div>
-      ${n.body ? `<p>${esc(n.body).replace(/\n/g, '<br>')}</p>` : ''}
-      <p class="muted small">${n.level === 'important' ? 'Wichtig' : 'Info'} · ${n.location ? 'Standort ' + esc(n.location) : 'Alle Mitarbeiter'}${n.ends ? ' · bis ' + dShow(n.ends) : ''} · von ${esc(n.createdBy)}</p>
-      <details><summary>Gelesen von ${n.readers.length} von ${n.audience}</summary><p class="small">${n.readers.length ? n.readers.map(esc).join(', ') : 'Noch niemand.'}</p></details>
-      <div class="acts"><button class="smallbtn" data-npin="${n.id}">${n.pinned ? 'Lösen' : 'Anpinnen'}</button><button class="smallbtn" data-nedit="${n.id}">Bearbeiten</button><button class="smallbtn" data-ndel="${n.id}">Löschen</button></div>
-    </article>`;
-  }).join('') : '<div class="none">Noch keine Mitteilungen.</div>';
+    const state = n.ends && n.ends < today ? 'Abgelaufen' : n.starts && n.starts > today ? `Ab ${deDate(n.starts)}` : '';
+    return `<article class="card info" style="margin:0"><div class="nhead"><b>${esc(n.title)}</b><span class="chips" style="gap:5px">${n.level === 'important' ? '<span class="pill high">Wichtig</span>' : ''}${n.pinned ? '<span class="pill">Angepinnt</span>' : ''}${state ? `<span class="pill wait">${state}</span>` : ''}</span></div>${n.body ? `<p>${nl(n.body)}</p>` : ''}
+      <small>${esc(n.location || 'Alle Standorte')} · ${esc(n.createdBy)}${n.ends && !state ? ` · bis ${deDate(n.ends)}` : ''}</small>
+      <div class="obtn"><button class="linkbtn small" data-nread="${n.id}">Gelesen: ${n.readers.length} von ${n.audience}</button><span class="grow"></span><button class="smallbtn" data-npin="${n.id}">${n.pinned ? 'Lösen' : 'Anpinnen'}</button><button class="smallbtn" data-nedit="${n.id}">Bearbeiten</button></div></article>`;
+  }).join('') : '<div class="none">Noch keine Mitteilungen</div>';
 }
-function editNotice(n) {
-  nEdit = n;
-  $('nHead').textContent = n ? 'Mitteilung bearbeiten' : 'Neue Mitteilung';
-  $('nTitle').value = n ? n.title : ''; $('nBody').value = n ? n.body : '';
-  $('nLevel').value = n ? n.level : 'info'; $('nLoc').value = n ? n.location : '';
-  $('nStarts').value = n ? n.starts : ''; $('nEnds').value = n ? n.ends : '';
-  $('nPinned').checked = !!(n && n.pinned);
-  $('nReset').checked = false; $('nResetWrap').hidden = !n; $('nCancel').hidden = !n;
-  $('nSave').textContent = n ? 'Speichern' : 'Veröffentlichen';
-  $('nMsg').textContent = '';
-  if (n) $('nTitle').focus();
+function noticeSheet(n) {
+  const locs = settings.locations.map(l => l.name), sw = (id, l, on) => `<label class="row"><span class="rl">${l}</span><input type="checkbox" class="switch" name="${id}"${on ? ' checked' : ''}></label>`;
+  const el = Sheet.open({
+    title: n ? 'Mitteilung bearbeiten' : 'Neue Mitteilung',
+    body: `<div class="fields"><label class="full">Titel<input type="text" name="title" maxlength="120" value="${esc(n ? n.title : '')}"></label><label class="full">Text<textarea name="body" rows="4" maxlength="2000">${esc(n ? n.body : '')}</textarea></label>
+      <label class="full">Für<select name="loc"><option value="">Alle Standorte</option>${locs.map(l => `<option${n && n.location === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+      <label>Anzeigen ab<input type="date" name="starts" value="${n ? n.starts : ''}"></label><label>Anzeigen bis<input type="date" name="ends" value="${n ? n.ends : ''}"></label></div>
+      <div class="group">${sw('important', 'Wichtig', n && n.level === 'important')}${sw('pinned', 'Anpinnen', n && n.pinned)}${n ? sw('reset', 'Allen erneut anzeigen', false) : ''}</div>${n ? '<button type="button" class="smallbtn danger" data-ndel style="align-self:flex-start">Löschen</button>' : ''}`,
+    foot: saveFoot(n ? 'Speichern' : 'Veröffentlichen'),
+    click: guard(async e => {
+      const b = e.target.closest('[data-ndel]');
+      if (!b || !armed(b, 'Wirklich löschen?')) return;
+      await api('DELETE', `/api/notices/${n.id}`); Sheet.close(); await loadNotices(); renderNotices(); toast('Gelöscht.');
+    }),
+    submit: async () => {
+      const f = el.elements, body = { title: f.title.value.trim(), body: f.body.value.trim(), level: f.important.checked ? 'important' : 'info', location: f.loc.value, starts: f.starts.value, ends: f.ends.value, pinned: f.pinned.checked, resetReads: !!(f.reset && f.reset.checked) };
+      if (!body.title) throw new Error('Bitte einen Titel eintragen.');
+      await api(n ? 'PUT' : 'POST', n ? `/api/notices/${n.id}` : '/api/notices', body);
+      Sheet.close(); await loadNotices(); renderNotices(); toast(n ? 'Gespeichert.' : 'Veröffentlicht.');
+    }
+  });
 }
-$('nForm').addEventListener('submit', async ev => {
-  ev.preventDefault();
-  const body = { title: $('nTitle').value.trim(), body: $('nBody').value.trim(), level: $('nLevel').value, location: $('nLoc').value,
-    starts: $('nStarts').value, ends: $('nEnds').value, pinned: $('nPinned').checked, resetReads: $('nReset').checked };
-  if (!body.title) { $('nMsg').textContent = 'Bitte einen Titel eintragen.'; return; }
-  try {
-    if (nEdit) await api('PUT', `/api/notices/${nEdit.id}`, body); else await api('POST', '/api/notices', body);
-    toast(nEdit ? 'Mitteilung gespeichert.' : 'Mitteilung veröffentlicht.');
-    editNotice(null);
-    await loadNotices(); renderNotices();
-  } catch (err) { $('nMsg').textContent = err.message; }
-});
-$('nCancel').onclick = () => editNotice(null);
-$('nList').addEventListener('click', guard(async ev => {
-  const ed = ev.target.closest('[data-nedit]'), del = ev.target.closest('[data-ndel]'), pin = ev.target.closest('[data-npin]');
-  if (pin) {
-    const n = notices.find(x => x.id === Number(pin.dataset.npin));
-    await api('POST', `/api/notices/${n.id}/pin`, { pinned: !n.pinned });
-    await loadNotices(); renderNotices();
-    if (nEdit && nEdit.id === n.id) $('nPinned').checked = !n.pinned;
-    toast(n.pinned ? 'Mitteilung gelöst.' : 'Mitteilung angepinnt. Sie steht jetzt ganz oben.');
-  }
-  if (ed) { editNotice(notices.find(n => n.id === Number(ed.dataset.nedit))); window.scrollTo(0, 0); }
-  if (del) {
-    if (!armed(del, 'Wirklich löschen?')) return;
-    await api('DELETE', `/api/notices/${del.dataset.ndel}`);
-    if (nEdit && nEdit.id === Number(del.dataset.ndel)) editNotice(null);
-    await loadNotices(); renderNotices();
-    toast('Mitteilung gelöscht.');
-  }
-}));
-
-/* ===== Einstellungen: Standorte und Abteilungen ===== */
-let setLocs = [], setDeps = [];
-async function loadSettings() { settings = await api('GET', '/api/settings'); }
-function renderSettings() {
-  setLocs = settings.locations.map(l => ({ old: l.name, name: l.name, count: l.count }));
-  setDeps = settings.departments.map(d => ({ ...d }));
-  drawSettings();
-  $('setMsg').textContent = '';
-}
-function drawSettings() {
-  $('setLocs').innerHTML = setLocs.length ? setLocs.map((l, i) => `<div class="setrow">
-      <input type="text" maxlength="80" data-loc="${i}" value="${esc(l.name)}" aria-label="Name des Standorts">
-      <span class="muted small">${l.old ? plural(l.count, 'Mitarbeiter', 'Mitarbeiter') : 'neu'}</span>
-      <button type="button" class="del" data-locdel="${i}" aria-label="Standort löschen">×</button>
-    </div>`).join('') : '<p class="note">Noch keine Standorte.</p>';
-  $('setDeps').innerHTML = setDeps.map((d, i) => {
-    const c = col(d);
-    return `<div class="setrow">
-      <input type="text" maxlength="40" data-dep="${i}" value="${esc(d.name)}" aria-label="Name der Abteilung">
-      <button type="button" class="swatch" data-depcol="${i}" style="background:${c.bg};border-color:${c.fg};color:${c.fg}" aria-label="Farbe wechseln">Aa</button>
-      <span class="muted small">${d.id ? plural(d.count || 0, 'Mitarbeiter', 'Mitarbeiter') : 'neu'}</span>
-      <button type="button" class="del" data-depdel="${i}" aria-label="Abteilung löschen"${setDeps.length <= 1 ? ' disabled' : ''}>×</button>
-    </div>`;
-  }).join('');
-}
-$('pgSettings').addEventListener('input', e => {
-  const t = e.target;
-  if (t.dataset.loc) setLocs[t.dataset.loc].name = t.value;
-  if (t.dataset.dep) setDeps[t.dataset.dep].name = t.value;
-});
-$('pgSettings').addEventListener('click', e => {
+$('nNew').onclick = () => noticeSheet(null);
+$('nList').addEventListener('click', guard(async e => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.locdel) {
-    const l = setLocs[b.dataset.locdel];
-    if (l.count && !armed(b, '?')) return toast(`${l.name}: ${plural(l.count, 'Mitarbeiter verliert', 'Mitarbeiter verlieren')} den Standort. Zum Löschen nochmal tippen.`);
-    setLocs.splice(b.dataset.locdel, 1); drawSettings();
-  } else if (b.dataset.depdel) {
-    const d = setDeps[b.dataset.depdel];
-    if (d.count && !armed(b, '?')) return toast(`${d.name} ist ${plural(d.count, 'Mitarbeiter', 'Mitarbeitern')} zugeordnet. Zum Löschen nochmal tippen.`);
-    setDeps.splice(b.dataset.depdel, 1); drawSettings();
-  } else if (b.dataset.depcol) {
-    const d = setDeps[b.dataset.depcol];
-    d.c = ((d.c || 0) + 1) % PALETTE.length; drawSettings();
-  } else if (b.id === 'setLocAdd') {
-    setLocs.push({ old: '', name: '', count: 0 }); drawSettings();
-    const ins = $('setLocs').querySelectorAll('input'); ins[ins.length - 1].focus();
-  } else if (b.id === 'setDepAdd') {
-    setDeps.push({ id: '', name: '', c: setDeps.length % PALETTE.length }); drawSettings();
-    const ins = $('setDeps').querySelectorAll('input'); ins[ins.length - 1].focus();
-  }
-});
-$('setSave').onclick = guard(async () => {
-  const msg = $('setMsg');
-  msg.classList.remove('ok');
-  try {
-    await api('PUT', '/api/settings', {
-      locations: setLocs.map(l => ({ old: l.old, name: l.name.trim() })),
-      departments: setDeps.map(d => ({ id: d.id, name: d.name.trim(), c: d.c }))
-    });
-  } catch (err) { msg.textContent = err.message; return; }
-  await Promise.all([loadSettings(), loadEmployees(), loadShifts()]);
-  renderSettings();
-  msg.textContent = 'Gespeichert.'; msg.classList.add('ok');
-  toast('Einstellungen gespeichert.');
-});
+  const n = notices.find(x => x.id === Number(b.dataset.npin || b.dataset.nedit || b.dataset.nread));
+  if (b.dataset.nedit) noticeSheet(n);
+  else if (b.dataset.nread) Sheet.open({ title: 'Gelesen von', body: n.readers.length ? `<div class="group">${n.readers.map(r => `<div class="row"><span class="rl">${esc(r)}</span></div>`).join('')}</div>` : '<p class="note">Noch niemand</p>' });
+  else { await api('POST', `/api/notices/${n.id}/pin`, { pinned: !n.pinned }); await loadNotices(); renderNotices(); }
+}));
+
+async function loadSettings() { settings = await api('GET', '/api/settings'); }

@@ -12,12 +12,18 @@ Mitarbeiter-App, HR-Planer und Ticketsystem. Läuft komplett auf **Cloudflare Wo
 
 Niemals die Datenbank-URL oder Passwörter ins Repo schreiben.
 
+## Aktualisieren
+Neue Dateien in `supabase/migrations/` vor dem Veröffentlichen einmal im Supabase SQL Editor ausführen (nicht nötig bei einer Neuinstallation, dort steckt alles in `schema.sql`).
+
 ## Aufbau
-| Ordner | Inhalt |
+| Datei | Inhalt |
 |---|---|
-| `public/` | Oberfläche (Mitarbeiter, HR, Tickets) |
+| `public/mitarbeiter.*` | Mitarbeiter-App |
+| `public/hr.*`, `public/hr-settings.js` | HR-Bereich und Einstellungen |
+| `public/tickets.js` | Tickets für beide Ansichten |
 | `src/app.js` | Anmeldung, Rechte, Schichtplanung |
-| `src/tickets.js` | Ticketsystem |
+| `src/tickets.js` | Tickets und Regeln je Kategorie |
+| `src/extras.js` | Konfiguration, Checklisten, Kalender-Abo |
 | `supabase/schema.sql` | Datenbank (eigenes Schema `staff`, nicht über die Supabase-API erreichbar) |
 
-Daten aus der alten App: dort „Sicherung herunterladen“, hier unter **Einstellungen → Daten & Sicherung** einfügen (maximal 100 Mitarbeiter auf einmal; alle bekommen neue Startpasswörter).
+Daten aus der alten App: dort „Sicherung herunterladen“, hier unter **Einstellungen → Daten & Sicherung** einspielen (maximal 100 Mitarbeiter auf einmal; alle bekommen neue Startpasswörter).
